@@ -1,1103 +1,984 @@
-name: LEVO ComNet - APK
+name: LEVO ComNet Direct - APK
 'on':
-  workflow_dispatch:
+  workflow_dispatch: null
   push:
-    branches: [main]
+    branches:
+    - main
     paths:
-      - '.github/workflows/main.yml'
+    - .github/workflows/main.yml
 permissions:
   contents: read
 concurrency:
-  group: levo-comnet-${{ github.ref }}
+  group: levo-comnet-direct-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
-      - name: Kaynak kodlarini olustur
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/levo-comnet"
-          cd "$RUNNER_TEMP/levo-comnet"
-          mkdir -p .
-          cat > .gitignore <<'LEVO_FILE_0'
-          .gradle/
-          **/build/
-          **/__pycache__/
-          *.sqlite3*
-          *.jks
-          *.keystore
-          local.properties
-          server/.env
-          LEVO_FILE_0
-          mkdir -p .
-          cat > README.md <<'LEVO_FILE_11'
-          # LEVO ComNet V1 Pilot
-          16.12.2026 — Sivil/kurumsal mesajlaşma deneme sürümü. Üretim güvenlik onayı değildir.
-          
-          ## 1. Sadece tek dosyayla GitHub üzerinden APK
-          1. GitHub'da özel (**Private**) bir depo açın. README ekleyip varsayılan dalı oluşturun.
-          2. Add file > Create new file; dosya adı **.github/workflows/main.yml**.
-          3. Verilen LEVO-ComNet-V1-main.yml dosyasının tamamını bu dosyaya yapıştırın; Commit changes.
-          4. Actions > LEVO ComNet - APK > Run workflow (veya ilk commit ile tetiklenen çalışmayı açın).
-          5. Yeşil sonuçtan sonra çalışma özetinde **Artifacts** > **LEVO-ComNet-V1-APK**. ZIP'i indirin.
-          6. ZIP içindeki LEVO-ComNet-V1-release-signed.apk dosyasını çıkarıp Android 8+ cihazda açın. Yalnızca kendi deponuzun çıktısını kurun; kurulum yetkisini sonra kaldırın.
-          7. Sunucu için aynı çalışmadaki **LEVO-ComNet-V1-SERVER** çıktısını indirin.
-          
-          GitHub Actions'ın görevi derlemektir; sohbet sunucusunu sürekli çalıştırmaz. Bu işlem için GitHub hesabı ve Actions kullanım hakkı gerekir.
-          İlk sürüm Android Java (platform API'leri), Android Gradle Plugin 8.7.3 / Gradle 8.9 / Java 17 / SDK 35. Paket: tr.levo.comnet.
-          GitHub'dan önce burada Android SDK/Gradle ortamı mevcut olmadığından gerçek APK derleme ve Android cihaz testi yapılmadı.
-          CI, sunucu testlerinden ve Android lint/derlemesinden geçtikten sonra APK'yı imzalar, zipalign ve apksigner doğrulaması yapar.
-          V1.0.1 düzeltmesi: Android API 26 ile uyumsuz tema öğesi kaldırıldı; minSdk 26 korunur.
-          V1.0.2 düzeltmesi: Maven Central erişim kontrolü; iki resmî uç nokta ve Google Cloud
-          Maven Central aynasıyla en fazla üç bağımlılık çözümleme denemesi. Sürüm zorlaması,
-          doğrulanmamış depolar, HTTP veya TLS denetimini kapatma kullanılmaz.
-          Derleme ve lint hataları gizlenmez; başarılı doğrulamadan sonra APK imzalanır.
-          Başarısız çalışmada Artifacts altındaki LEVO-ComNet-V1-LINT ve LEVO-ComNet-V1-DIAGNOSTICS
-          çıktılarını inceleyin (ilgili aşamalar çalıştıysa). Lint hataları derlemeyi durdurmaya devam eder.
-          
-          ## 2. İnternet sunucusu kurma
-          
-          Sadece güvenilir, deneme amaçlı bir Linux sunucusu üzerinde Docker Engine ve Compose v2 kurulu olmalı.
-          Ana alan adını (ör. mesaj.example.com yerine kendi gerçek alan adınız) sunucunun IP'sine yöneltin.
-          HTTPS sertifikası için Caddy'nin ACME doğrulamasına uygun DNS ve bağlantı şartlarını sağlayın;
-          80 / 443 portlarını erişim ihtiyacına göre açın. API'nin 8000 portunu internete açmayın.
-          Sunucu arşivini çıkartın. Sunucu klasöründe:
-          
-              cp .env.example .env
-              # .env dosyasındaki COMNET_DOMAIN değerini gerçek alan adınızla değiştirin.
-              docker compose up -d --build
-              docker compose ps
-              docker compose exec api python app.py adduser alice
-              docker compose exec api python app.py adduser bob
-          
-          Kullanıcı parolaları istemde girilir. Güçlü, benzersiz parola kullanın. Hazır/default hesap yoktur.
-          İki telefonda aynı HTTPS sunucu adresini girin, farklı hesaplarla oturum açın.
-          Genel kurum grubunda veya açılır listeden karşı tarafı seçip mesaj gönderin.
-          Hesap kapatma (tüm erişim belirteçlerini de iptal eder):
-          
-              docker compose exec api python app.py disable alice
-          
-          Hizmet kontrolü: https://KENDI_ALAN_ADINIZ/health (JSON status=ok).
-          Günlükler: docker compose logs --tail 100 api proxy
-          Veri kalıcılığı: comnet-data Docker volume. Yedekleme, saklama ve silme politikasını yönetici belirlemeli.
-          Docker kurulumunu ve hassas olmayan testleri önce izole bir ortamda doğrulayın.
-          Kapalı intranette yalnızca yerel erişilen HTTPS sunucusu kullanılabilir; istemci sistem CA'sınca
-          güvenilen geçerli sertifika ister. Özel CA dağıtımı gerekiyorsa kurumsal yönetim ve güvenlik
-          onayıyla ayrı ağ güvenlik yapılandırması gerekir. İnternet bağlantısı gerekmeyen sunucunun
-          Docker imajları ve bağımlılıkları önceden sağlanmalıdır.
-          
-          ## 3. İmzalama ve güncelleme
-          İlk denemede CI yalnızca o çalışmaya özgü geçici imzalama anahtarı üretir. Aynı uygulamaya sonraki
-          APK'yı yüklerken imza uyuşmazsa önce pilotu kaldırmak gerekir; cihazdaki yerel ayarlar silinir.
-          Düzenli güncellemeler için kendinize ait güvenli anahtar kullanın; anahtarı Git deposuna yazmayın.
-          Repository Settings > Secrets and variables > Actions > New repository secret:
-          - COMNET_KEYSTORE_B64: özel keystore dosyasının base64 karşılığı (tek satır)
-          - COMNET_STORE_PASSWORD: keystore parolası
-          - COMNET_KEY_ALIAS: anahtar adı
-          - COMNET_KEY_PASSWORD: anahtar parolası
-          Dördü birlikte sağlanır. Anahtarı yedekleyin ve erişimi kısıtlayın. İmza anahtarı çıktılara dahil edilmez.
-          Her yeni dağıtımda app/build.gradle içindeki versionCode değerini artırın. Tek dosyalık iş akışı
-          kullanılıyorsa workflow içindeki oluşturulan build.gradle bölümünü değiştirin.
-          
-          ## 4. Uygulama kapsamı ve doğrulama
-          - Birebir metin mesajlaşma, tüm yetkili hesaplara açık tek genel grup, kullanıcı listesi.
-          - Sunucu SQLite veritabanında son 100 mesajı sohbet başına gösterir; mesajlar kalıcıdır.
-          - Sunucuya ulaşamayan istemci, oturum ve işlem açık kaldığı sürece en fazla 50 gönderimi bellekte
-            tutar ve bağlantı dönünce yeniden dener. Uygulama kapanınca veya oturum sona erince bu sıra silinir.
-            Gönderici + UUID ile tekrar denemeler çift kayıt oluşturmaz.
-          - Oturum belirteci yalnızca bellekte; çıkış yapıldığında sunucuda iptal isteği. Sunucu oturumu 12 saat
-            içinde sona erer. Çevrimdışı çıkışta sunucu iptali hemen yapılamaz.
-          - HTTPS sertifika denetimi normal Android sistem güven deposuna dayanır. HTTP ve yönlendirme kapalı.
-          - Parola: benzersiz salt'lı PBKDF2-HMAC-SHA256; token özet olarak saklanır. Bu, bir sertifikasyon değildir.
-          - **Mesajlar sunucuda açık metin olarak saklanır. Uçtan uca şifreleme ve SQLCipher yoktur.**
-            Hassas, kişisel, gizlilik dereceli veya operasyonel bilgi kullanılmamalıdır.
-          - Arka plan bildirimleri, internet/intranet arasında otomatik taşıyıcı değiştirme, medya ve aramalar,
-            WebRTC/PTT, federasyon, donanım telsizi, mesh ve taktik konum özellikleri bu pilotta yoktur.
-          - Sunucu yüksek erişilebilirlik/penetrasyon testi, veri saklama otomasyonu, MFA, kurumsal kimlik
-            sağlayıcısı ve bağımsız üretim güvenlik denetimine sahip değildir.
-          
-          Yerel test: cd server && python -m unittest -v test_app.py
-          Başarı: 11 sunucu birim/entegrasyon testi (yetki, doğrudan mesaj izolasyonu, grup, yeniden gönderim,
-          doğrulama, çıkış, hesap iptali, kimlik bilgisi saklama, giriş kısıtı).
-          Bu testler TLS, fiziksel telefon veya Android APK testleri değildir. Docker dağıtımı burada çalıştırılmadı.
-          Referanslar:
-          - https://developer.android.com/build/releases/agp-8-7-0-release-notes
-          - https://developer.android.com/build/building-cmdline
-          - https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts
-          - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
-          LEVO_FILE_11
-          mkdir -p app
-          cat > app/build.gradle <<'LEVO_FILE_101'
-          plugins { id 'com.android.application' }
-          android {
-              namespace 'tr.levo.comnet'
-              compileSdk 35
-              defaultConfig {
-                  applicationId 'tr.levo.comnet'
-                  minSdk 26
-                  targetSdk 35
-                  versionCode 3
-                  versionName '1.0.2-pilot'
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-              // CI signs the unsigned release externally with the selected keystore.
-              buildTypes { release { minifyEnabled false } }
-          }
-          LEVO_FILE_101
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'LEVO_FILE_122'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <application android:label="LEVO ComNet" android:theme="@style/AppTheme"
-                  android:icon="@drawable/ic_levo" android:allowBackup="false"
-                  android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config">
-                  <activity android:name=".MainActivity" android:exported="true"
-                      android:windowSoftInputMode="adjustResize"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          LEVO_FILE_122
-          mkdir -p app/src/main/java/tr/levo/comnet
-          cat > app/src/main/java/tr/levo/comnet/Api.java <<'LEVO_FILE_140'
-          package tr.levo.comnet;
-          import java.net.URI;
-          import java.net.URL;
-          import java.nio.charset.StandardCharsets;
-          import java.io.InputStream;
-          import java.io.ByteArrayOutputStream;
-          import java.net.HttpURLConnection;
-          import javax.net.ssl.HttpsURLConnection;
-          import org.json.JSONObject;
-          import java.io.IOException;
-          
-          final class Api {
-              static final class Failure extends IOException {
-                  final int code;
-                  Failure(int code, String message) { super(message); this.code=code; }
-              }
-              static String origin(String input) throws Exception {
-                  URI uri = new URI(input.trim());
-                  String path = uri.getRawPath();
-                  if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null
-                      || uri.getRawUserInfo()!=null || uri.getRawQuery()!=null || uri.getRawFragment()!=null
-                      || (path!=null && !path.isEmpty() && !path.equals("/")) || uri.getPort()==0
-                      || uri.getPort()>65535) throw new IOException("Geçerli HTTPS sunucu adresi girin.");
-                  return new URI("https", null, uri.getHost(), uri.getPort(), null, null, null).toString();
-              }
-              static JSONObject request(String origin, String endpoint, String token, JSONObject body) throws Exception {
-                  HttpsURLConnection conn = (HttpsURLConnection)new URL(origin+endpoint).openConnection();
-                  conn.setInstanceFollowRedirects(false);
-                  conn.setConnectTimeout(6000);
-                  conn.setReadTimeout(8000);
-                  conn.setRequestProperty("Accept","application/json");
-                  if (token!=null) conn.setRequestProperty("Authorization","Bearer "+token);
-                  try {
-                      if (body!=null) {
-                          byte[] data=body.toString().getBytes(StandardCharsets.UTF_8);
-                          conn.setRequestMethod("POST");
-                          conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
-                          conn.setDoOutput(true);
-                          conn.setFixedLengthStreamingMode(data.length);
-                          try (java.io.OutputStream out=conn.getOutputStream()) { out.write(data); }
-                      }
-                      int code=conn.getResponseCode();
-                      InputStream stream=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
-                      ByteArrayOutputStream out=new ByteArrayOutputStream();
-                      if (stream!=null) try (InputStream in=stream) {
-                          byte[] buf=new byte[4096]; int n;
-                          while ((n=in.read(buf))!=-1) { if(out.size()+n>1024*1024) throw new IOException("Yanıt çok büyük."); out.write(buf,0,n); }
-                      }
-                      if (code<200||code>=300) throw new Failure(code, "Sunucu yanıtı: "+code);
-                      return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
-                  } finally { conn.disconnect(); }
-              }
-          }
-          LEVO_FILE_140
-          mkdir -p app/src/main/java/tr/levo/comnet
-          cat > app/src/main/java/tr/levo/comnet/MainActivity.java <<'LEVO_FILE_196'
-          package tr.levo.comnet;
-          
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.os.Build;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.graphics.Color;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.view.Gravity;
-          import android.view.View;
-          import android.view.WindowInsets;
-          import android.widget.*;
-          import android.text.InputType;
-          import org.json.*;
-          import java.util.ArrayList;
-          import java.util.UUID;
-          import java.util.concurrent.ExecutorService;
-          import java.util.concurrent.Executors;
-          import java.net.URLEncoder;
-          import java.text.SimpleDateFormat;
-          import java.util.Date;
-          import java.util.Locale;
-          
-          public class MainActivity extends Activity {
-              private static final int NAVY=0xff142737, TEAL=0xff096c60, PAPER=0xffeef3f3, INK=0xff172e3c, MUTED=0xff526b73;
-              private final Handler handler=new Handler(Looper.getMainLooper());
-              private final ExecutorService io=Executors.newSingleThreadExecutor();
-              private final ArrayList<Pending> pending=new ArrayList<>();
-              private final ArrayList<String> peers=new ArrayList<>();
-              private final Runnable tick=new Runnable(){ public void run(){ refresh(); if(active)handler.postDelayed(this,4000); }};
-              private LinearLayout root, timeline;
-              private TextView status;
-              private ScrollView scroll;
-              private EditText compose;
-              private Spinner recipient;
-              private String server, username, token, peer="*";
-              private boolean active, busy, destroyed, swapping;
-              private int generation;
-              private JSONArray history=new JSONArray();
-              private static final class Pending {
-                  final String id=UUID.randomUUID().toString(), to, body;
-                  Pending(String to,String body){this.to=to;this.body=body;}
-              }
-              private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-              private TextView label(String value,int size,int color,boolean bold){
-                  TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
-                  if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;
-              }
-              private GradientDrawable bg(int color,int radius){
-                  GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;
-              }
-              private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
-              private Button button(String name){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(TEAL));return b;}
-              private EditText input(String hint,int type){
-                  EditText e=new EditText(this);e.setHint(hint);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setInputType(type);e.setSingleLine(true);e.setTextSize(16);return e;
-              }
-              private LinearLayout page(){
-                  LinearLayout l=vertical();l.setBackgroundColor(PAPER);
-                  setContentView(l);
-                  if(Build.VERSION.SDK_INT>=30){
-                      l.setOnApplyWindowInsetsListener((v,insets)->{
-                          android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                          v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
-                      });l.requestApplyInsets();
-                  }else l.setFitsSystemWindows(true);
-                  return l;
-              }
-              private LinearLayout heading(String sub){
-                  LinearLayout h=vertical();h.setPadding(dp(20),dp(15),dp(20),dp(14));h.setBackgroundColor(NAVY);
-                  h.addView(label("LEVO  /  COMNET",22,Color.WHITE,true));h.addView(label(sub,13,0xffbce6dc,false));return h;
-              }
-              @Override public void onCreate(Bundle state){super.onCreate(state);showLogin("");}
-              @Override public void onResume(){super.onResume();active=true;handler.removeCallbacks(tick);handler.post(tick);}
-              @Override public void onPause(){active=false;handler.removeCallbacks(tick);super.onPause();}
-              @Override public void onDestroy(){destroyed=true;generation++;handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
-              private void showLogin(String note){
-                  generation++;token=null;busy=false;pending.clear();history=new JSONArray();peer="*";peers.clear();
-                  root=page();root.addView(heading("Kurumsal mesajlaşma • V1 pilot"));
-                  ScrollView loginScroll=new ScrollView(this);root.addView(loginScroll,new LinearLayout.LayoutParams(-1,0,1));
-                  LinearLayout card=vertical();card.setPadding(dp(24),dp(28),dp(24),dp(24));loginScroll.addView(card);
-                  card.addView(label("Oturum aç",28,INK,true));
-                  TextView info=label("Yöneticinizden aldığınız HTTPS adresini ve kullanıcı hesabınızı girin.",15,MUTED,false);info.setPadding(0,dp(12),0,dp(18));card.addView(info);
-                  EditText url=input("https://mesaj.kurum.example",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-                  EditText user=input("Kullanıcı adı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-                  EditText pass=input("Parola",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  url.setText(getPreferences(MODE_PRIVATE).getString("server",""));user.setText(getPreferences(MODE_PRIVATE).getString("username",""));
-                  card.addView(url);card.addView(user);card.addView(pass);
-                  Button enter=button("Bağlan");card.addView(enter);
-                  TextView msg=label(note,14,TEAL,false);card.addView(msg);
-                  TextView warning=label("Pilot sürüm: HTTPS kullanır; uçtan uca şifreleme içermez. Hassas bilgi göndermeyin.",13,MUTED,false);warning.setPadding(0,dp(18),0,0);card.addView(warning);
-                  enter.setOnClickListener(v->{
-                      final String endpoint,name=user.getText().toString().trim(),secret=pass.getText().toString();
-                      try{endpoint=Api.origin(url.getText().toString());}catch(Exception e){msg.setText("Yalnızca geçerli HTTPS sunucu adresi kabul edilir.");return;}
-                      if(name.isEmpty()||secret.isEmpty()){msg.setText("Kullanıcı adı ve parola gerekli.");return;}
-                      final int current=generation;enter.setEnabled(false);msg.setText("Bağlanılıyor…");
-                      pass.setText("");
-                      io.execute(()->{
-                          try{
-                              JSONObject response=Api.request(endpoint,"/api/login",null,new JSONObject().put("username",name).put("password",secret));
-                              String access=response.getString("token"), account=response.getString("username");
-                              handler.post(()->{if(destroyed||generation!=current)return;server=endpoint;username=account;token=access;
-                                  getPreferences(MODE_PRIVATE).edit().putString("server",endpoint).putString("username",account).apply();showChat();refresh();});
-                          }catch(Exception e){handler.post(()->{if(destroyed||generation!=current)return;enter.setEnabled(true);
-                              msg.setText(e instanceof Api.Failure&&((Api.Failure)e).code==401?"Kullanıcı adı veya parola yanlış.":e instanceof Api.Failure&&((Api.Failure)e).code==429?"Çok fazla deneme. Daha sonra tekrar deneyin.":"Bağlantı kurulamadı. HTTPS sertifikasını ve adresi kontrol edin.");});}
-                      });
-                  });
-              }
-              private void showChat(){
-                  root=page();
-                  root.addView(heading(username+"  •  Mesajlaşma"));
-                  LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(12),dp(4),dp(12),dp(4));
-                  status=label("Bağlanıyor…",13,MUTED,false);bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-                  Button exit=button("Çıkış");bar.addView(exit);exit.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
-                      .setTitle("Oturumu kapat?").setMessage("Gönderilmemiş mesajlar silinecek.")
-                      .setNegativeButton("Vazgeç",null).setPositiveButton("Çıkış",(d,w)->logout()).show());
-                  root.addView(bar);
-                  recipient=new Spinner(this);root.addView(recipient,new LinearLayout.LayoutParams(-1,dp(48)));setPeers(new JSONArray());
-                  recipient.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-                      public void onNothingSelected(android.widget.AdapterView<?> p){}
-                      public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){
-                          if(swapping||position>=peers.size())return;
-                          String selected=peers.get(position);if(!selected.equals(peer)){peer=selected;history=new JSONArray();render();refresh();}
-                      }
-                  });
-                  scroll=new ScrollView(this);scroll.setFillViewport(true);timeline=vertical();timeline.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(timeline);
-                  root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-                  LinearLayout footer=new LinearLayout(this);footer.setPadding(dp(10),dp(4),dp(10),dp(8));footer.setGravity(Gravity.CENTER_VERTICAL);
-                  compose=input("Mesaj yazın",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);compose.setSingleLine(false);compose.setMaxLines(4);
-                  compose.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
-                  footer.addView(compose,new LinearLayout.LayoutParams(0,-2,1));Button send=button("Gönder");footer.addView(send);root.addView(footer);
-                  send.setOnClickListener(v->{String text=compose.getText().toString().trim();if(text.isEmpty())return;
-                      if(pending.size()>=50){status.setText("Bekleyen kutusu dolu.");return;}pending.add(new Pending(peer,text));compose.setText("");render();refresh();});
-                  render();
-              }
-              private void setPeers(JSONArray users){
-                  ArrayList<String> next=new ArrayList<>();next.add("*");
-                  for(int i=0;i<users.length();i++){String u=users.optString(i,"");if(!u.isEmpty()&&!u.equals(username)&&!next.contains(u))next.add(u);}
-                  if(next.equals(peers))return;
-                  if(!next.contains(peer)){peer="*";history=new JSONArray();}
-                  swapping=true;peers.clear();peers.addAll(next);
-                  ArrayList<String> names=new ArrayList<>();for(String p:peers)names.add(p.equals("*")?"Genel kurum grubu":p);
-                  ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
-                  adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);recipient.setAdapter(adapter);
-                  recipient.setSelection(Math.max(0,peers.indexOf(peer)));swapping=false;
-              }
-              private void bubble(String who,String body,String meta,boolean mine){
-                  LinearLayout line=new LinearLayout(this);line.setGravity(mine?Gravity.RIGHT:Gravity.LEFT);
-                  LinearLayout box=vertical();box.setPadding(dp(12),dp(8),dp(12),dp(8));box.setBackground(bg(mine?0xffd4efe7:Color.WHITE,14));
-                  box.addView(label(who,12,TEAL,true));TextView message=label(body,16,INK,false);message.setTextIsSelectable(true);box.addView(message);box.addView(label(meta,11,MUTED,false));
-                  LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(mine?dp(30):0,dp(5),mine?0:dp(30),dp(5));line.addView(box,bp);timeline.addView(line);
-              }
-              private void render(){
-                  if(timeline==null||token==null)return;timeline.removeAllViews();
-                  if(history.length()==0)timeline.addView(label("Bu sohbette henüz gösterilecek mesaj yok.",14,MUTED,false));
-                  SimpleDateFormat fmt=new SimpleDateFormat("dd.MM HH:mm",Locale.getDefault());
-                  for(int i=0;i<history.length();i++){JSONObject m=history.optJSONObject(i);if(m==null)continue;
-                      String from=m.optString("sender");bubble(from,m.optString("body"),fmt.format(new Date(m.optLong("created")*1000)),username.equals(from));}
-                  for(Pending p:pending)if(p.to.equals(peer))bubble(username,p.body,"Bekliyor • uygulama açıkken yeniden denenir",true);
-                  scroll.post(()->{if(scroll!=null)scroll.fullScroll(View.FOCUS_DOWN);});
-              }
-              private void refresh(){
-                  if(!active||busy||token==null||destroyed)return;
-                  busy=true;
-                  final int current=generation;final String auth=token,origin=server,target=peer;
-                  final ArrayList<Pending> batch=new ArrayList<>(pending);final ArrayList<String> acknowledged=new ArrayList<>();
-                  io.execute(()->{
-                      try{
-                          for(Pending p:batch){
-                              Api.request(origin,"/api/send",auth,new JSONObject().put("recipient",p.to).put("body",p.body).put("id",p.id));acknowledged.add(p.id);
-                          }
-                          JSONArray users=Api.request(origin,"/api/users",auth,null).getJSONArray("users");
-                          JSONArray messages=Api.request(origin,"/api/messages?peer="+URLEncoder.encode(target,"UTF-8"),auth,null).getJSONArray("messages");
-                          handler.post(()->{
-                              if(destroyed||current!=generation)return;busy=false;
-                              pending.removeIf(p->acknowledged.contains(p.id));setPeers(users);
-                              if(target.equals(peer)){boolean changed=!history.toString().equals(messages.toString())||!acknowledged.isEmpty();history=messages;if(changed)render();}
-                              else {render();handler.post(this::refresh);}
-                              status.setText("HTTPS • Bağlı"+(pending.isEmpty()?"":" • "+pending.size()+" bekliyor"));
-                          });
-                      }catch(Exception e){handler.post(()->{
-                          if(destroyed||current!=generation)return;busy=false;pending.removeIf(p->acknowledged.contains(p.id));
-                          if(e instanceof Api.Failure&&((Api.Failure)e).code==401){showLogin("Oturum sona erdi. Tekrar giriş yapın.");return;}
-                          if(e instanceof Api.Failure){int code=((Api.Failure)e).code;
-                              if((code==400||code==403||code==404||code==409)&&acknowledged.size()<batch.size()){
-                                  String rejected=batch.get(acknowledged.size()).id;
-                                  for(Pending p:pending)if(p.id.equals(rejected)){if(compose.getText().length()==0&&p.to.equals(peer))compose.setText(p.body);break;}
-                                  pending.removeIf(p->p.id.equals(rejected));status.setText("Mesaj reddedildi. Alıcıyı veya içeriği kontrol edin.");render();return;
-                              }}
-                          status.setText("Bağlantı kesildi • "+pending.size()+" bekliyor");render();
-                      });}
-                  });
-              }
-              private void logout(){
-                  final String auth=token,origin=server;showLogin("Oturum kapatıldı.");
-                  if(auth!=null)io.execute(()->{try{Api.request(origin,"/api/logout",auth,new JSONObject());}catch(Exception ignored){}});
-              }
-          }
-          LEVO_FILE_196
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_levo.xml <<'LEVO_FILE_398'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-              <path android:fillColor="#142737" android:pathData="M0,0H48V48H0Z"/>
-              <path android:fillColor="#58D9C4" android:pathData="M10,12H38V32H22L14,39V32H10Z"/>
-              <path android:fillColor="#142737" android:pathData="M16,19H32V22H16ZM16,25H29V28H16Z"/>
-          </vector>
-          LEVO_FILE_398
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/styles.xml <<'LEVO_FILE_407'
-          <resources>
-              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-                  <item name="android:fontFamily">sans</item>
-                  <item name="android:colorAccent">#0B806F</item>
-                  <item name="android:statusBarColor">#142737</item>
-                  <item name="android:navigationBarColor">#142737</item>
-                  <item name="android:windowLightStatusBar">false</item>
-              </style>
-          </resources>
-          LEVO_FILE_407
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/network_security_config.xml <<'LEVO_FILE_420'
-          <network-security-config>
-              <base-config cleartextTrafficPermitted="false">
-                  <trust-anchors><certificates src="system"/></trust-anchors>
-              </base-config>
-          </network-security-config>
-          LEVO_FILE_420
-          mkdir -p .
-          cat > build.gradle <<'LEVO_FILE_428'
-          plugins {
-              id 'com.android.application' version '8.7.3' apply false
-          }
-          LEVO_FILE_428
-          mkdir -p .
-          cat > gradle.properties <<'LEVO_FILE_434'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          LEVO_FILE_434
-          mkdir -p server
-          cat > server/.dockerignore <<'LEVO_FILE_439'
-          .env
-          *.sqlite3*
-          __pycache__/
-          test_app.py
-          LEVO_FILE_439
-          mkdir -p server
-          cat > server/.env.example <<'LEVO_FILE_446'
-          # DNS points to server; valid public TLS certificate or approved enterprise certificate required.
-          COMNET_DOMAIN=mesaj.example.com
-          LEVO_FILE_446
-          mkdir -p server
-          cat > server/Caddyfile <<'LEVO_FILE_451'
-          {$COMNET_DOMAIN} {
-              request_body {
-                  max_size 16KB
-              }
-              reverse_proxy api:8000 {
-                  header_up X-Real-IP {remote_host}
-              }
-          }
-          LEVO_FILE_451
-          mkdir -p server
-          cat > server/Dockerfile <<'LEVO_FILE_462'
-          FROM python:3.12-slim
-          ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 COMNET_DB=/data/comnet.sqlite3
-          WORKDIR /app
-          RUN pip install --no-cache-dir gunicorn==23.0.0 && groupadd -r comnet && useradd --no-log-init -r -g comnet comnet && mkdir /data && chown comnet:comnet /data
-          COPY app.py /app/app.py
-          USER comnet
-          EXPOSE 8000
-          CMD ["sh","-c","python app.py init && exec gunicorn --workers 2 --threads 2 --bind 0.0.0.0:8000 --timeout 30 --error-logfile - app:application"]
-          LEVO_FILE_462
-          mkdir -p server
-          cat > server/app.py <<'LEVO_FILE_473'
-          """LEVO ComNet pilot: authenticated HTTPS-proxied messaging; no E2EE."""
-          import argparse
-          import getpass
-          import hashlib
-          import hmac
-          import json
-          import os
-          import re
-          import secrets
-          import sqlite3
-          import time
-          import uuid
-          from pathlib import Path
-          from contextlib import contextmanager
-          from urllib.parse import parse_qs
-          
-          DB = os.environ.get("COMNET_DB", "comnet.sqlite3")
-          ROUNDS = 600_000
-          USER_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{2,31}\Z")
-          SCHEMA = """
-          PRAGMA journal_mode=WAL;
-          CREATE TABLE IF NOT EXISTS users(
-           username TEXT PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL,
-           enabled INTEGER NOT NULL DEFAULT 1
-          );
-          CREATE TABLE IF NOT EXISTS sessions(
-           digest TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(username),
-           expires INTEGER NOT NULL
-          );
-          CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
-          CREATE TABLE IF NOT EXISTS messages(
-           seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,
-           sender TEXT NOT NULL REFERENCES users(username), recipient TEXT NOT NULL,
-           body TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(sender, client_id)
-          );
-          CREATE INDEX IF NOT EXISTS message_channels ON messages(recipient, sender, seq);
-          CREATE TABLE IF NOT EXISTS login_limits(
-           key TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL
-          );
-          """
-          @contextmanager
-          def db():
-              c = sqlite3.connect(DB, timeout=10)
-              c.row_factory = sqlite3.Row
-              c.execute("PRAGMA foreign_keys=ON")
-              try:
-                  with c:
-                      yield c
-              finally:
-                  c.close()
-          
-          def init():
-              Path(DB).parent.mkdir(parents=True, exist_ok=True)
-              with db() as c:
-                  c.executescript(SCHEMA)
-          
-          def password_hash(password, salt):
-              return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, ROUNDS)
-          
-          def create_user(name, password):
-              if not USER_RE.fullmatch(name) or not 12 <= len(password) <= 256:
-                  raise ValueError("Kullanıcı adı 3–32 küçük ASCII karakter; parola 12–256 karakter olmalı.")
-              salt = secrets.token_bytes(16)
-              with db() as c:
-                  c.execute("INSERT INTO users(username,salt,digest) VALUES(?,?,?)",
-                            (name, salt, password_hash(password,salt)))
-          
-          def disable_user(name):
-              with db() as c:
-                  c.execute("UPDATE users SET enabled=0 WHERE username=?", (name,))
-                  c.execute("DELETE FROM sessions WHERE username=?", (name,))
-          
-          class ApiError(Exception):
-              def __init__(self, status, message):
-                  self.status, self.message = status, message
-          
-          def payload(env):
-              try:
-                  if env.get("CONTENT_TYPE","").split(";")[0] != "application/json":
-                      raise ValueError()
-                  n = int(env.get("CONTENT_LENGTH") or "0")
-                  if not 0 < n <= 16384:
-                      raise ValueError()
-                  obj = json.loads(env["wsgi.input"].read(n))
-                  if not isinstance(obj, dict):
-                      raise ValueError()
-                  return obj
-              except (ValueError, UnicodeError, TypeError, RecursionError):
-                  raise ApiError(400, "invalid_json")
-          
-          def digest(token):
-              return hashlib.sha256(token.encode("ascii")).hexdigest()
-          
-          def auth(env):
-              header=env.get("HTTP_AUTHORIZATION","")
-              if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}",header):
-                  raise ApiError(401,"unauthorized")
-              key=digest(header[7:])
-              with db() as c:
-                  row=c.execute("""SELECT sessions.username FROM sessions JOIN users USING(username)
-                      WHERE sessions.digest=? AND expires>? AND enabled=1""",(key,int(time.time()))).fetchone()
-              if row is None:
-                  raise ApiError(401,"unauthorized")
-              return row["username"],key
-          
-          def throttle(name, env):
-              # Only the internal reverse proxy can reach this service in supplied Compose.
-              remote=(env.get("HTTP_X_REAL_IP") or env.get("REMOTE_ADDR") or "unknown")[:100]
-              now=int(time.time())
-              with db() as c:
-                  c.execute("BEGIN IMMEDIATE")
-                  c.execute("DELETE FROM login_limits WHERE started<?",(now-900,))
-                  for key, limit in (("u:"+name,8),("ip:"+remote,40),("global",160)):
-                      row=c.execute("SELECT attempts FROM login_limits WHERE key=?",(key,)).fetchone()
-                      if row and row["attempts"]>=limit:
-                          raise ApiError(429,"rate_limited")
-                      c.execute("""INSERT INTO login_limits(key,started,attempts) VALUES(?,?,1)
-                          ON CONFLICT(key) DO UPDATE SET attempts=attempts+1""",(key,now))
-          
-          def login(env):
-              obj=payload(env);name=obj.get("username");p=obj.get("password")
-              if not isinstance(name,str) or not USER_RE.fullmatch(name) or not isinstance(p,str) or not 1<=len(p)<=256:
-                  raise ApiError(401,"unauthorized")
-              throttle(name,env)
-              with db() as c:
-                  row=c.execute("SELECT * FROM users WHERE username=?",(name,)).fetchone()
-              salt=row["salt"] if row else b"\x00"*16
-              expected=row["digest"] if row else b"\x00"*32
-              check=password_hash(p,salt)
-              if not hmac.compare_digest(expected,check) or not row or not row["enabled"]:
-                  raise ApiError(401,"unauthorized")
-              token=secrets.token_urlsafe(32);now=int(time.time())
-              with db() as c:
-                  c.execute("DELETE FROM sessions WHERE expires<=?",(now,))
-                  # Recheck active state in the same transaction.
-                  if not c.execute("SELECT 1 FROM users WHERE username=? AND enabled=1",(name,)).fetchone():
-                      raise ApiError(401,"unauthorized")
-                  c.execute("INSERT INTO sessions VALUES(?,?,?)",(digest(token),name,now+12*3600))
-                  c.execute("DELETE FROM login_limits WHERE key=?",("u:"+name,))
-              return {"username":name,"token":token,"expires_in":43200}
-          
-          def peer_ok(c, recipient):
-              if recipient=="*":return True
-              return isinstance(recipient,str) and USER_RE.fullmatch(recipient) and c.execute(
-                  "SELECT 1 FROM users WHERE username=? AND enabled=1",(recipient,)).fetchone() is not None
-          
-          def route(env):
-              path=env.get("PATH_INFO","");method=env.get("REQUEST_METHOD","")
-              if path=="/health" and method=="GET":
-                  with db() as c:c.execute("SELECT 1").fetchone()
-                  return {"status":"ok"}
-              if path=="/api/login" and method=="POST":return login(env)
-              name,key=auth(env)
-              if path=="/api/logout" and method=="POST":
-                  with db() as c:c.execute("DELETE FROM sessions WHERE digest=?",(key,))
-                  return {"ok":True}
-              if path=="/api/users" and method=="GET":
-                  with db() as c:
-                      users=c.execute("SELECT username FROM users WHERE enabled=1 AND username<>? ORDER BY username LIMIT 500",(name,))
-                      return {"users":[u["username"] for u in users]}
-              if path=="/api/send" and method=="POST":
-                  obj=payload(env);to=obj.get("recipient");body=obj.get("body");ident=obj.get("id")
-                  if not isinstance(body,str) or not 0<len(body.strip())<=2000 or len(body)>2000:
-                      raise ApiError(400,"invalid_message")
-                  try:
-                      body.encode("utf-8")
-                  except UnicodeError:
-                      raise ApiError(400,"invalid_message")
-                  try:
-                      if not isinstance(ident,str) or str(uuid.UUID(ident))!=ident:raise ValueError()
-                  except (ValueError,AttributeError):
-                      raise ApiError(400,"invalid_id")
-                  with db() as c:
-                      c.execute("BEGIN IMMEDIATE")
-                      if not peer_ok(c,to) or to==name:raise ApiError(404,"invalid_recipient")
-                      existing=c.execute("SELECT recipient,body FROM messages WHERE sender=? AND client_id=?",(name,ident)).fetchone()
-                      if existing:
-                          if existing["recipient"]!=to or existing["body"]!=body:raise ApiError(409,"id_conflict")
-                          return {"ok":True,"duplicate":True}
-                      # Simple per-account rate ceiling; no external redistribution.
-                      recent=c.execute("SELECT count(*) FROM messages WHERE sender=? AND created>=?",(name,int(time.time())-60)).fetchone()[0]
-                      if recent>=60:raise ApiError(429,"rate_limited")
-                      c.execute("INSERT INTO messages(client_id,sender,recipient,body,created) VALUES(?,?,?,?,?)",
-                                (ident,name,to,body,int(time.time())))
-                  return {"ok":True}
-              if path=="/api/messages" and method=="GET":
-                  query=parse_qs(env.get("QUERY_STRING",""),max_num_fields=4)
-                  peer=query.get("peer",["*"])[0]
-                  with db() as c:
-                      if not peer_ok(c,peer) or peer==name:raise ApiError(404,"invalid_recipient")
-                      if peer=="*":
-                          rows=c.execute("SELECT sender,recipient,body,created FROM messages WHERE recipient='*' ORDER BY seq DESC LIMIT 100")
-                      else:
-                          rows=c.execute("""SELECT sender,recipient,body,created FROM messages
-                             WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)
-                             ORDER BY seq DESC LIMIT 100""",(name,peer,peer,name))
-                      return {"messages":[dict(r) for r in reversed(list(rows))]}
-              raise ApiError(404,"not_found")
-          
-          STATUSES={200:"OK",400:"Bad Request",401:"Unauthorized",404:"Not Found",409:"Conflict",429:"Too Many Requests",500:"Internal Server Error"}
-          def application(env,start_response):
-              try:
-                  result=route(env); status=200
-              except ApiError as e:
-                  status=e.status;result={"error":e.message}
-              except (ValueError,UnicodeError,TypeError):
-                  status=400;result={"error":"bad_request"}
-              except Exception:
-                  # Do not emit message bodies, credentials, tokens or exception details.
-                  status=500;result={"error":"internal_error"}
-              out=json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8")
-              start_response(f"{status} {STATUSES[status]}",[
-                  ("Content-Type","application/json; charset=utf-8"),("Content-Length",str(len(out))),
-                  ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
-              return [out]
-          
-          if __name__=="__main__":
-              parser=argparse.ArgumentParser()
-              parser.add_argument("action",choices=["init","adduser","disable"])
-              parser.add_argument("username",nargs="?")
-              args=parser.parse_args()
-              init()
-              if args.action=="adduser":
-                  if not args.username:parser.error("username required")
-                  p=getpass.getpass("Parola: ")
-                  if p!=getpass.getpass("Parolayı doğrulayın: "):raise SystemExit("Parolalar farklı.")
-                  create_user(args.username,p);print("Hesap oluşturuldu.")
-              elif args.action=="disable":
-                  if not args.username:parser.error("username required")
-                  disable_user(args.username);print("Hesap devre dışı.")
-          LEVO_FILE_473
-          mkdir -p server
-          cat > server/compose.yml <<'LEVO_FILE_706'
-          services:
-            api:
-              build: .
-              restart: unless-stopped
-              volumes:
-                - comnet-data:/data
-              networks: [internal]
-              security_opt: [no-new-privileges:true]
-              healthcheck:
-                test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3).read()"]
-                interval: 15s
-                timeout: 5s
-                retries: 4
-                start_period: 15s
-            proxy:
-              image: caddy:2.10
-              restart: unless-stopped
-              environment:
-                COMNET_DOMAIN: ${COMNET_DOMAIN:?Set COMNET_DOMAIN in .env}
-              ports:
-                - "80:80"
-                - "443:443"
-              volumes:
-                - ./Caddyfile:/etc/caddy/Caddyfile:ro
-                - caddy-data:/data
-                - caddy-config:/config
-              networks: [internal, external]
-              depends_on:
-                api:
-                  condition: service_healthy
-          networks:
-            internal:
-              internal: true
-            external: {}
-          volumes:
-            comnet-data: {}
-            caddy-data: {}
-            caddy-config: {}
-          LEVO_FILE_706
-          mkdir -p server
-          cat > server/test_app.py <<'LEVO_FILE_747'
-          import io,json,tempfile,unittest,uuid
-          from pathlib import Path
-          import app
-          
-          class Tests(unittest.TestCase):
-              @classmethod
-              def setUpClass(cls):
-                  cls.temp=tempfile.TemporaryDirectory()
-                  app.DB=str(Path(cls.temp.name)/"test.sqlite3")
-                  app.init()
-                  for name in ("alice","bob","carol"):
-                      app.create_user(name,"DemoPassword-1234")
-              @classmethod
-              def tearDownClass(cls):cls.temp.cleanup()
-              def call(self,path,body=None,token=None,query=""):
-                  data=json.dumps(body).encode() if body is not None else b""
-                  env={"PATH_INFO":path,"REQUEST_METHOD":"POST" if body is not None else "GET",
-                       "QUERY_STRING":query,"CONTENT_LENGTH":str(len(data)),"CONTENT_TYPE":"application/json",
-                       "wsgi.input":io.BytesIO(data),"REMOTE_ADDR":"127.0.0.1"}
-                  if token:env["HTTP_AUTHORIZATION"]="Bearer "+token
-                  result=[]
-                  response=app.application(env,lambda status,headers:result.append(int(status.split()[0])))
-                  return result[0],json.loads(b"".join(response))
-              def auth(self,name="alice"):
-                  code,res=self.call("/api/login",{"username":name,"password":"DemoPassword-1234"})
-                  self.assertEqual(code,200);return res["token"]
-              def send(self,token,to,body="Merhaba",mid=None):
-                  return self.call("/api/send",{"id":mid or str(uuid.uuid4()),"recipient":to,"body":body},token)
-              def messages(self,token,peer="*"):return self.call("/api/messages",token=token,query="peer="+peer)
-              def test_01_health(self):self.assertEqual(self.call("/health")[0],200)
-              def test_02_invalid_password(self):self.assertEqual(self.call("/api/login",{"username":"alice","password":"wrong"})[0],401)
-              def test_03_unauthenticated(self):self.assertEqual(self.call("/api/users")[0],401)
-              def test_04_direct_persist_and_isolation(self):
-                  a=self.auth();b=self.auth("bob");c=self.auth("carol")
-                  marker="direct-"+str(uuid.uuid4())
-                  self.assertEqual(self.send(a,"bob",marker)[0],200)
-                  self.assertIn(marker,[m["body"] for m in self.messages(b,"alice")[1]["messages"]])
-                  self.assertNotIn(marker,[m["body"] for m in self.messages(c,"alice")[1]["messages"]])
-                  self.assertNotIn(marker,[m["body"] for m in self.messages(c)[1]["messages"]])
-              def test_05_group(self):
-                  a=self.auth();b=self.auth("bob");marker="group-"+str(uuid.uuid4())
-                  self.assertEqual(self.send(a,"*",marker)[0],200)
-                  self.assertIn(marker,[m["body"] for m in self.messages(b)[1]["messages"]])
-              def test_06_idempotence(self):
-                  a=self.auth();mid=str(uuid.uuid4());marker="retry-"+mid
-                  self.assertEqual(self.send(a,"bob",marker,mid)[0],200)
-                  code,res=self.send(a,"bob",marker,mid);self.assertEqual(code,200);self.assertTrue(res["duplicate"])
-                  self.assertEqual(sum(m["body"]==marker for m in self.messages(a,"bob")[1]["messages"]),1)
-                  self.assertEqual(self.send(a,"bob","Farklı",mid)[0],409)
-              def test_07_validation(self):
-                  a=self.auth();self.assertEqual(self.send(a,"absent")[0],404)
-                  self.assertEqual(self.send(a,"bob","x"*2001)[0],400)
-                  self.assertEqual(self.send(a,"bob","x","invalid")[0],400)
-              def test_08_logout(self):
-                  a=self.auth();self.assertEqual(self.call("/api/logout",{},a)[0],200)
-                  self.assertEqual(self.call("/api/users",token=a)[0],401)
-              def test_09_disable(self):
-                  app.create_user("disabled","DemoPassword-1234")
-                  token=self.auth("disabled");app.disable_user("disabled")
-                  self.assertEqual(self.call("/api/users",token=token)[0],401)
-                  self.assertEqual(self.call("/api/login",{"username":"disabled","password":"DemoPassword-1234"})[0],401)
-              def test_10_password_and_token_storage(self):
-                  token=self.auth()
-                  with app.db() as c:
-                      row=c.execute("SELECT salt,digest FROM users WHERE username='alice'").fetchone()
-                      self.assertEqual(len(row["salt"]),16);self.assertEqual(len(row["digest"]),32)
-                      self.assertNotEqual(row["digest"],b"DemoPassword-1234")
-                      self.assertIsNone(c.execute("SELECT 1 FROM sessions WHERE digest=?",(token,)).fetchone())
-              def test_11_login_limit(self):
-                  for i in range(8):
-                      self.assertEqual(self.call("/api/login",{"username":"unknown","password":"invalid"})[0],401)
-                  self.assertEqual(self.call("/api/login",{"username":"unknown","password":"invalid"})[0],429)
-          if __name__=="__main__":unittest.main(verbosity=2)
-          LEVO_FILE_747
-          mkdir -p .
-          cat > settings.gradle <<'LEVO_FILE_823'
-          pluginManagement {
-              repositories {
-                  google {
-                      content { excludeGroup('org.jetbrains.kotlin') }
-                  }
-                  // Central endpoint selected independently for each bounded CI attempt.
-                  maven {
-                      name = 'ComNetCentral'
-                      url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
-                  }
-                  gradlePluginPortal {
-                      content { excludeGroup('org.jetbrains.kotlin') }
-                  }
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google {
-                      content { excludeGroup('org.jetbrains.kotlin') }
-                  }
-                  maven {
-                      name = 'ComNetCentral'
-                      url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
-                  }
-              }
-          }
-          rootProject.name = 'LevoComnet'
-          include ':app'
-          LEVO_FILE_823
-      - name: Sunucu testleri ve Docker yapilandirmasi
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/levo-comnet/server"
-          mkdir -p "$RUNNER_TEMP/levo-diagnostics"
-          python3 -m unittest -v test_app.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/server-tests.log"
-          COMNET_DOMAIN=example.com docker compose config -q 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/compose-check.log"
-          mkdir -p "$RUNNER_TEMP/levo-server"
-          cp app.py test_app.py Dockerfile compose.yml Caddyfile .env.example .dockerignore "$RUNNER_TEMP/levo-server/"
-          cp ../README.md "$RUNNER_TEMP/levo-server/README.md"
-      - name: Sunucu paketini sakla
-        uses: actions/upload-artifact@v4
-        with:
-          name: LEVO-ComNet-V1-SERVER
-          path: ${{ runner.temp }}/levo-server/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-      - name: Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Android SDK kurulum ve dogrulama
-        shell: bash
-        run: |
-          set -euo pipefail
+    - name: Tek dosyadan kaynaklari olustur
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/levo-comnet" "$RUNNER_TEMP/levo-diagnostics" "$RUNNER_TEMP/levo-web"
+        cd "$RUNNER_TEMP/levo-comnet"
+        mkdir -p .
+        cat > .gitignore <<'LEVO_DIRECT_0'
+        .gradle/
+        **/build/
+        **/__pycache__/
+        *.sqlite3*
+        *.jks
+        *.keystore
+        local.properties
+        server/.env
+        LEVO_DIRECT_0
+        mkdir -p .
+        cat > README.md <<'LEVO_DIRECT_1'
+        # LEVO ComNet Direct V2.1 ULTRA
+        16 Aralık 2026 • Sunucusuz sivil/kurumsal pilot
 
-          # Runner imajindaki SDK'yi kullan; yoksa yazilabilir bir SDK olustur.
-          SDK=""
-          for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk "$HOME/.android/sdk"; do
-            if [[ -n "$candidate" && -d "$candidate" && -w "$candidate" ]]; then
-              SDK="$(cd "$candidate" && pwd -P)"
-              break
-            fi
-          done
-          if [[ -z "$SDK" ]]; then
-            SDK="$RUNNER_TEMP/android-sdk"
+        ## Tek dosyada çalıştırma
+        - Bilgisayarda: LEVO-ComNet-Direct-V2.1.html dosyasını indirip güncel Chrome/Edge'de bir dosya olarak açın. Sunucu, Python, Node.js, npm, hesap, alan adı, Render veya kurulum gerekmez. Tarayıcı dosya önizlemesi değil, gerçek HTML tarayıcı sekmesi gerekir.
+        - Android: GitHub Actions'ta bu workflow'u kullanarak APK oluşturun. APK içinde HTML gömülüdür; herhangi bir web sitesini yüklemez. Android 8+ ve güncel Android System WebView gerekir.
+        - Aynı uygulamayı iki cihazda açın. Aynı Wi-Fi/hotspot ile başlayın. Ağda istemci izolasyonu açıksa cihazlar birbirine ulaşamayabilir.
+        - Birinci cihaz: görünen ad yaz > Başlat > Cihaz eşleştir > Davet oluştur > kodu kopyala/paylaş.
+        - İkinci cihaz: Başlat > Cihaz eşleştir > davet kodunu yapıştır > Daveti yanıtla > yanıt kodunu kopyala/paylaş.
+        - Birinci cihaz: yanıt kodunu yapıştır > Yanıtı bağla. Her iki cihazda aynı güvenlik kodunu, güvenilen başka bir kanaldan karşılaştırın ve ikisinde de doğrulayın.
+        - Bağlantı tamamlanınca doğrudan metin, dosya (5 MB) ve 60 saniyeye kadar ses kaydı (WebView/tarayıcı desteği gerekir) gönderilebilir.
+        - Grup: diğer tüm cihazların birbirleriyle ayrı ayrı eşleşmesi gerekir. Grup oluşturan kişi üyeleri seçer. Mesajlar yalnızca doğrudan bağlı ve doğrulanmış grup üyelerine gönderilir. Bağlı olmayan üyeler için sunucu, otomatik yönlendirme ve kuyruk yoktur. Üye değiştirmek için yeni grup oluşturun.
+        - Farklı ağlar: her iki cihazda isteğe bağlı STUN kutusunu işaretleyin. Google'ın genel STUN servisine bağlantı keşfi isteği gönderilebilir; sunucuya kendi mesaj içeriğiniz gönderilmez. İnternet bağlantısı NAT ve güvenlik duvarına bağlıdır. TURN kullanılmadığı için her ağda bağlanmak mümkün değildir. STUN kapalıyken merkezi hizmet kullanılmaz.
+        - Gönderim durumu sadece yerel veri kanalına yazıldığını bildirir; okundu/teslim alındı garantisi değildir. Bağlantı kesilirse yeniden eşleşin. Oturumdan çıkınca mesaj geçmişi ve gruplar silinir; kaydettiğiniz dosyalar kalır.
+
+        ## GitHub üzerinden tek workflow ile Android APK
+        1. Önceden kullandığınız LEVO ComNet deponuzu açın. Private önerilir.
+        2. Code > .github/workflows/main.yml > kalem simgesi Edit. Dosyanın tamamını yeni LEVO-ComNet-Direct-V2.1-main.yml içeriğiyle değiştirin. Adı main.yml olarak kalsın.
+        3. Commit changes. Actions > LEVO ComNet Direct - APK > oluşan çalışma (veya Run workflow).
+        4. CI: protokol mantığı, JavaScript/HTML/XML kontrolleri, Chromium içinde gerçek 3 eşli bağlantı/metin/dosya/ses/grup testi, Android lint ve release derlemesi, imza ve imza doğrulama.
+        5. Sadece başarılı çalışmada Artifacts > LEVO-ComNet-Direct-V2.1-APK'yi indirin; ZIP'teki LEVO-ComNet-Direct-V2.1-release-signed.apk dosyasını çıkarın.
+        6. İki Android cihaza kurun ve yukarıdaki adımlarla deneyin. Android, dışarıdan APK yüklemeye izin isterse yalnızca kendi deponuzun çıktısına izin verin; kurulum bitince bu izni kaldırın.
+        7. Sorun olursa LEVO-ComNet-Direct-V2.1-DIAGNOSTICS ve LINT çıktıları. Web dosyası ayrıca DIRECT-WEB artifact olarak alınabilir.
+        8. Paket adı V1 ile aynıdır (tr.levo.comnet); versionCode=21. V1 farklı imzalanmışsa Android güncellemeyi reddeder. Önce V1'i kaldırmak gerekebilir ve V1 yerel ayarları silinebilir.
+        9. Kalıcı güncellemeler için GitHub Settings > Secrets and variables > Actions: COMNET_KEYSTORE_B64, COMNET_STORE_PASSWORD, COMNET_KEY_ALIAS, COMNET_KEY_PASSWORD (dördü birlikte). Bunlar yoksa her CI çalışmasında farklı geçici pilot imzası üretilir; imza anahtarı artifact'e konmaz.
+
+        ## Güvenlik ve pilot sınırları
+        - WebRTC RTCDataChannel, DTLS şifreli eşler arası aktarım. SDP SHA-256 parmak izlerinden ve oturum kimliğinden karşılıklı 96 bit karşılaştırma kodu türetilir. Kimlik ancak kodlar güvenilir ayrı kanaldan karşılaştırılırsa doğrulanmış kabul edilir. Görünen ad, gerçek kişi kimliği değildir.
+        - Android APK yalnızca içindeki sabit HTML'i çalıştırır; uzak web içerikleri ve karışık HTTP içerik engellenir. Yerel JS köprüsü yalnızca kod paylaş/kopyala ve dosyayı kullanıcı seçimiyle kaydet işlevleriyle sınırlıdır. Dosya kaydı seçilen cihaz konumuna şifresiz yapılır.
+        - Merkezi hesap yönetimi, parola veritabanı, çevrimdışı teslim, push bildirim, merkezi denetim kaydı, merkezi yönetici paneli, kalıcı sohbet geçmişi, STUN dışında dış hizmet, TURN, federasyon, mesh/radyo, taktik konum, sesli/görüntülü arama yoktur. Grup konuşması yalnızca doğrudan, doğrulanmış bağlantıların oluşturduğu tam ağda tüm üyelere gider.
+        - Bu çözüm deneme sürümüdür; bağımsız güvenlik incelemesi yoktur. Gizlilik dereceli, hassas, operasyonel veri kullanılmamalıdır.
+        - Metin 2000 karakter; medya 5 MB; en fazla 12 açık/30 toplam eş, 20 grup, konuşma başına 200 mesaj, 30 MB yerel medya belleği; sonda eski medya çıkarılabilir. Kayıt 60 sn. Tarayıcı/Android süreç kapatılırsa geçmiş ve bağlantılar kaybolur.
+        - Yerel kaynak/dosya yapısı, protokol mantık testleri, JS sözdizimi, XML ve YAML kontrolü bu geliştirme ortamında çalıştırılabildi. Fiziksel cihaz/Android derleme ve gerçek Chromium bağlantı testi burada yapılamadı; GitHub workflow gerçek tarayıcı testi ve Android derlemesini zorunlu tutar. GitHub Actions'ın sonucu ayrıca kontrol edilmelidir.
+        - Referans: https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels ; https://developer.android.com/develop/ui/views/layout/webapps/webview .
+        LEVO_DIRECT_1
+        mkdir -p .
+        cat > build.gradle <<'LEVO_DIRECT_2'
+        plugins {
+            id 'com.android.application' version '8.7.3' apply false
+        }
+        LEVO_DIRECT_2
+        mkdir -p .
+        cat > gradle.properties <<'LEVO_DIRECT_3'
+        org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+        android.useAndroidX=true
+        LEVO_DIRECT_3
+        mkdir -p .
+        cat > settings.gradle <<'LEVO_DIRECT_4'
+        pluginManagement {
+            repositories {
+                google {
+                    content { excludeGroup('org.jetbrains.kotlin') }
+                }
+                // Central endpoint selected independently for each bounded CI attempt.
+                maven {
+                    name = 'ComNetCentral'
+                    url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
+                }
+                gradlePluginPortal {
+                    content { excludeGroup('org.jetbrains.kotlin') }
+                }
+            }
+        }
+        dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories {
+                google {
+                    content { excludeGroup('org.jetbrains.kotlin') }
+                }
+                maven {
+                    name = 'ComNetCentral'
+                    url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
+                }
+            }
+        }
+        rootProject.name = 'LevoComnet'
+        include ':app'
+        LEVO_DIRECT_4
+        mkdir -p .
+        cat > test_logic.cjs <<'LEVO_DIRECT_5'
+        const vm=require("node:vm"),fs=require("node:fs"),crypto=require("node:crypto"),assert=require("node:assert/strict");
+        class E {
+         constructor(){this.children=[];this.value="";this.textContent="";this.hidden=false;this.disabled=false;this.classList={add(){},remove(){}};this.open=false}
+         append(...x){this.children.push(...x)} replaceChildren(...x){this.children=x} addEventListener(){} querySelectorAll(){return []} showModal(){this.open=true} close(){this.open=false}
+        }
+        const elements=new Map(), doc={hidden:false,createElement:()=>new E(),createTextNode:s=>s,getElementById(k){if(!elements.has(k))elements.set(k,new E());return elements.get(k)}};
+        const context=vm.createContext({document:doc,window:{addEventListener(){}},crypto:crypto.webcrypto,TextEncoder,TextDecoder,Uint8Array,Blob,URL,btoa,atob,setTimeout,clearTimeout,console,confirm:()=>true,alert(){},assert,Date,Map,Set});
+        const source=fs.readFileSync(__dirname+"/app/src/main/assets/index.html","utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
+        vm.runInContext(source,context);
+        vm.runInContext(`
+        (async()=>{
+         myName="Local";nodeId="a".repeat(32);session=1;
+         const sdpA="v=0\\r\\na=fingerprint:sha-256 "+Array(32).fill("AB").join(":")+"\\r\\n";
+         const sdpB="v=0\\r\\na=fingerprint:sha-256 "+Array(32).fill("DE").join(":")+"\\r\\n";
+         const sid="1".repeat(32);
+         const packet={v:2,type:"offer",sid,mode:"lan",sdp:sdpA};
+         assert.equal(decode(encode(packet),"offer").sdp,sdpA);
+         assert.throws(()=>decode(encode(packet),"answer"));
+         assert.throws(()=>decode(encode({...packet,sdp:sdpA+"m=video 9 UDP/TLS/RTP/SAVPF 96\\r\\n"}),"offer"));
+         assert.throws(()=>fingerprints("v=0"));
+         const pa={sid,pc:{localDescription:{sdp:sdpA},remoteDescription:{sdp:sdpB}}},pb={sid,pc:{localDescription:{sdp:sdpB},remoteDescription:{sdp:sdpA}}};
+         assert.equal(await safetyCode(pa),await safetyCode(pb));
+         assert.notEqual(await safetyCode(pa),await safetyCode({...pb,sid:"2".repeat(32)}));
+         console.log("PASS: signaling validation, mirrored safety code, session binding");
+         const p={sid,remoteId:"b".repeat(32),name:"Peer",dc:{readyState:"open",send(){}},closed:false,localOk:false,remoteOk:true,rx:new Map()};
+         const msg={t:"text",id:"3".repeat(32),room:null,body:"privately shared"};
+         assert.throws(()=>receive(p,JSON.stringify(msg)),/Doğrulanmamış/);
+         p.localOk=true;peers.set(sid,p);
+         receive(p,JSON.stringify(msg));receive(p,JSON.stringify(msg));assert.equal(getLog("p:"+sid).length,1);
+         assert.equal(getLog("p:"+sid)[0].body,msg.body);
+         assert.throws(()=>receive(p,JSON.stringify({...msg,id:"4".repeat(32),room:"5".repeat(32)})),/Grup üyeliği/);
+         console.log("PASS: verification gate, direct text, deduplication, non-member group rejection");
+         const room={t:"group",id:"5".repeat(32),label:"Group",owner:p.remoteId,members:[{id:nodeId,name:myName},{id:p.remoteId,name:p.name}]};
+         receive(p,JSON.stringify(room));assert.equal(rooms.get(room.id).label,"Group");receive(p,JSON.stringify({...msg,id:"6".repeat(32),room:room.id}));assert.equal(getLog("g:"+room.id).length,1);
+         console.log("PASS: group membership and group message");
+         const f={id:"7".repeat(32),room:null};
+         receive(p,JSON.stringify({...f,t:"file",kind:"file",name:"test.bin",size:4,mime:"application/octet-stream"}));
+         assert.throws(()=>receive(p,JSON.stringify({...f,t:"chunk",offset:2,data:"AA=="})),/Parça geçersiz/);
+         receive(p,JSON.stringify({...f,t:"chunk",offset:0,data:"AQIDBA=="}));
+         receive(p,JSON.stringify({...f,t:"end"}));
+         assert.equal(p.rx.size,0);assert.equal(getLog("p:"+sid).length,2);
+         assert.equal(bytesB64(new Uint8Array(await getLog("p:"+sid)[1].blob.arrayBuffer())),"AQIDBA==");
+         assert.throws(()=>receive(p,JSON.stringify({...f,t:"file",id:"8".repeat(32),kind:"file",name:"oversize",size:MAX_FILE+1})));
+         console.log("PASS: chunked byte integrity, bounds, order rejection");
+         assert.equal(targets("p:"+sid).length,1);p.closed=true;assert.equal(targets("p:"+sid).length,0);
+         console.log("PASS: closed peer excluded from delivery");
+         console.log("ALL PROTOCOL LOGIC CHECKS PASSED");
+        })()`,context).catch(e=>{console.error(e);process.exitCode=1})
+        LEVO_DIRECT_5
+        mkdir -p .
+        cat > test_browser.py <<'LEVO_DIRECT_6'
+        from pathlib import Path
+        import os, tempfile, time
+        from playwright.sync_api import sync_playwright, expect
+        html=(Path(__file__).resolve().parent/'app/src/main/assets/index.html').as_uri()
+        def start(browser,name,viewport):
+            ctx=browser.new_context(viewport=viewport,permissions=["microphone"])
+            page=ctx.new_page();page.goto(html);page.locator("#name").fill(name);page.locator("#startForm button").click()
+            expect(page.locator("#workspace")).to_be_visible()
+            return page
+        def pair(a,b):
+            for p in (a,b):
+                if not p.locator("#pairDialog").is_visible():p.locator("#navPair").click()
+            a.locator("#makeOffer").click();expect(a.locator("#outgoing")).not_to_have_value("",timeout=30000)
+            offer=a.locator("#outgoing").input_value()
+            b.locator("#incoming").fill(offer);b.locator("#makeAnswer").click()
+            expect(b.locator("#outgoing")).not_to_have_value("",timeout=30000)
+            a.locator("#incoming").fill(b.locator("#outgoing").input_value());a.locator("#applyAnswer").click()
+            for p in (a,b):expect(p.locator("#safety")).not_to_have_text("",timeout=30000)
+            assert a.locator("#safety").inner_text()==b.locator("#safety").inner_text()
+            a.locator("#accept").click();b.locator("#accept").click()
+            for p in (a,b):
+                expect(p.locator("#pairStatus")).to_contain_text("İki cihaz da doğrulandı",timeout=15000)
+                p.locator("#closePair").click()
+        def send(p,text):
+            p.locator("#message").fill(text);p.locator("#send").click()
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"),headless=True,args=["--no-sandbox","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
+            a=start(browser,"Levent",{"width":1200,"height":780});b=start(browser,"Ayaz",{"width":420,"height":800});c=start(browser,"Deneme",{"width":1200,"height":780})
+            pair(a,b)
+            print("PASS: SDP offer/answer; equal safety code; dual confirmation",flush=True)
+            send(a,"LEVO direct gerçek test");expect(b.locator("#timeline")).to_contain_text("LEVO direct gerçek test")
+            send(b,"Karşı yanıt");expect(a.locator("#timeline")).to_contain_text("Karşı yanıt")
+            print("PASS: bidirectional text",flush=True)
+            raw=os.urandom(50000)
+            a.locator("#file").set_input_files({"name":"pilot.bin","mimeType":"application/octet-stream","buffer":raw})
+            expect(b.locator("#timeline")).to_contain_text("pilot.bin",timeout=15000)
+            with b.expect_download() as evt:b.get_by_role("button",name="↓ pilot.bin",exact=False).click()
+            assert Path(evt.value.path()).read_bytes()==raw
+            print("PASS: chunked file with byte-for-byte download",flush=True)
+            a.locator("#mic").click();expect(a.locator("#mic")).to_have_text("■",timeout=10000);time.sleep(1);a.locator("#mic").click()
+            expect(b.locator("#timeline audio")).to_be_visible(timeout=15000)
+            print("PASS: actual MediaRecorder microphone data to receiving audio control (fake device)",flush=True)
+            pair(a,c);pair(b,c)
+            a.locator("#newGroup").click();a.locator("#groupName").fill("Pilot grup")
+            for box in a.locator("#groupMembers input").all():box.check()
+            a.locator("#groupForm button.primary").click()
+            # Mobile needs sidebar for selecting newly received mesh group.
+            b.locator("#back").click()
+            for p in (b,c):p.locator("#peers").get_by_role("button",name="Pilot grup",exact=False).click()
+            send(a,"Üçlü grup mesajı")
+            for p in (b,c):expect(p.locator("#timeline")).to_contain_text("Üçlü grup mesajı")
+            send(b,"Tam ağ grup yanıtı")
+            for p in (a,c):expect(p.locator("#timeline")).to_contain_text("Tam ağ grup yanıtı")
+            print("PASS: 3-peer full-mesh group and reply",flush=True)
+            a.screenshot(path=str(Path(__file__).resolve().parent/"desktop.png"))
+            b.screenshot(path=str(Path(__file__).resolve().parent/"mobile.png"))
+            browser.close()
+        print("ALL LOCAL BROWSER CHECKS PASSED")
+        LEVO_DIRECT_6
+        mkdir -p .
+        cat > validate.py <<'LEVO_DIRECT_7'
+        import re
+        from pathlib import Path
+        from collections import Counter
+        from html.parser import HTMLParser
+        from xml.etree import ElementTree
+        root=Path(__file__).resolve().parent
+        html=(root/"app/src/main/assets/index.html").read_text()
+        class Parser(HTMLParser):
+            def __init__(self):super().__init__();self.ids=[]
+            def handle_starttag(self,tag,attrs):
+                self.ids.extend(v for k,v in attrs if k=="id")
+        p=Parser();p.feed(html)
+        assert all(n==1 for n in Counter(p.ids).values()),"duplicate HTML id"
+        js=html.split("<script>",1)[1].split("</script>",1)[0]
+        assert set(re.findall(r'\$\("([^"]+)"\)',js))<=set(p.ids),"missing HTML id"
+        (root/"validate-app.js").write_text(js)
+        for f in (root/"app/src/main").rglob("*.xml"):ElementTree.parse(f)
+        print("HTML IDs, JS references and Android XML validated.")
+        LEVO_DIRECT_7
+        mkdir -p app
+        cat > app/build.gradle <<'LEVO_DIRECT_8'
+        plugins { id 'com.android.application' }
+        android {
+            namespace 'tr.levo.comnet'
+            compileSdk 35
+            defaultConfig {
+                applicationId 'tr.levo.comnet'
+                minSdk 26
+                targetSdk 35
+                versionCode 21
+                versionName '2.1.0-direct'
+            }
+            compileOptions {
+                sourceCompatibility JavaVersion.VERSION_17
+                targetCompatibility JavaVersion.VERSION_17
+            }
+            // CI signs the unsigned release externally with the selected keystore.
+            buildTypes { release { minifyEnabled false } }
+        }
+        LEVO_DIRECT_8
+        mkdir -p app/src/main
+        cat > app/src/main/AndroidManifest.xml <<'LEVO_DIRECT_9'
+        <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+            <application android:label="LEVO ComNet Direct" android:theme="@style/AppTheme"
+                android:icon="@drawable/ic_levo" android:allowBackup="false"
+                android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config">
+                <activity android:name=".MainActivity" android:exported="true"
+                    android:windowSoftInputMode="adjustResize"
+                    android:configChanges="orientation|screenSize|keyboardHidden">
+                    <intent-filter>
+                        <action android:name="android.intent.action.MAIN"/>
+                        <category android:name="android.intent.category.LAUNCHER"/>
+                    </intent-filter>
+                </activity>
+            </application>
+        </manifest>
+        LEVO_DIRECT_9
+        mkdir -p app/src/main/assets
+        cat > app/src/main/assets/index.html <<'LEVO_DIRECT_10'
+        <!doctype html>
+        <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"><title>LEVO ComNet Direct</title><style>
+        :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#192b3a;background:#e7edf0;font-size:15px;--navy:#142737;--accent:#087f77;--line:#dfe8e8;--muted:#627781}*{box-sizing:border-box}body{margin:0}button,input,textarea{font:inherit}button{cursor:pointer;border:0;border-radius:9px;background:#edf3f3;color:#173b3c;padding:10px 13px}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #61cbbd;outline-offset:2px}[hidden]{display:none!important}.login{display:grid;grid-template-columns:1fr 1fr;width:min(850px,94vw);min-height:520px;margin:7vh auto;background:white;border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #122c3821}.login-brand{background:linear-gradient(145deg,#142737,#135a59);padding:55px 45px;color:white;display:flex;flex-direction:column;justify-content:center}.logo{display:grid;place-items:center;width:62px;height:62px;border-radius:19px;color:#183c41;background:#83e2cd;font-size:26px;font-weight:900;letter-spacing:-3px}.login-brand h1{font-size:64px;line-height:.94;letter-spacing:-4px;margin:25px 0 8px}.login-brand p{color:#c5e0dc}.line{height:1px;background:#87b5b1;margin:30px 0}.login-form{padding:50px 38px;align-self:center}.login-form h2{font-size:32px;margin:0}.login-form p{color:var(--muted)}label{display:block;font-weight:600;margin:20px 0 10px}input,textarea{width:100%;border:1px solid #c6d5d8;border-radius:9px;padding:12px;color:#192b3a;background:#fff;min-width:0}label input{margin-top:8px}.primary{color:white;background:var(--accent);font-weight:650}.login-form .primary{width:100%;margin-top:20px}.warning{font-size:13px}.workspace{height:100dvh;display:grid;grid-template-columns:72px 320px minmax(0,1fr);background:white;overflow:hidden}.rail{background:var(--navy);display:flex;flex-direction:column;align-items:center;padding:19px 10px;gap:15px}.small{width:43px;height:43px;border-radius:12px;font-size:19px;letter-spacing:-2px}.rail-btn{color:#d8e7e6;background:transparent;font-size:25px;width:48px;height:48px;padding:0}.rail-btn.selected{background:#27615e;color:white}.rail-spacer{flex:1}.sidebar{display:flex;flex-direction:column;padding:24px 15px 12px;border-right:1px solid var(--line);min-height:0}.aside-top{display:flex;align-items:center;justify-content:space-between;margin:4px 0 18px}.eyebrow,.section-label{font-size:11px;color:#607780;letter-spacing:1.5px;font-weight:750}.aside-top h2,.chat-header h2{margin:0;font-size:23px;letter-spacing:-.6px}.section-label{padding:22px 8px 9px}.peers{overflow:auto;flex:1}.peer{width:100%;background:white;display:flex;align-items:center;gap:12px;text-align:left;padding:12px 9px;margin-bottom:3px}.peer.active{background:#e3f3ef;color:#075e59}.avatar{width:43px;height:43px;flex:none;background:#e0ebf0;color:#345467;border-radius:14px;display:grid;place-items:center;font-weight:800}.avatar.group{background:#d3efe8;color:#076963}.peer small,.account small,.chat-header small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.account{display:flex;align-items:center;gap:9px;padding-top:15px;border-top:1px solid var(--line)}.chat,.admin{display:flex;flex-direction:column;min-width:0;min-height:0;background:#f2f6f6}.chat-header{display:flex;align-items:center;gap:13px;background:white;border-bottom:1px solid var(--line);padding:17px 24px;min-height:77px}.chat-header h2{font-size:18px}.right{margin-left:auto}.pill{padding:5px 9px;border-radius:14px;background:#e8f2f0;color:#35665c;font-weight:750;font-size:11px;letter-spacing:1px}.banner{text-align:center;padding:10px;font-size:12px;background:#eaf0ef;color:#526b70}.timeline{flex:1;overflow:auto;padding:22px max(20px,5%);display:flex;flex-direction:column;gap:12px;min-height:0}.bubble{max-width:min(76%,600px);align-self:flex-start;border:1px solid #dce6e7;background:white;border-radius:0 13px 13px 13px;padding:11px 13px;overflow-wrap:anywhere;white-space:pre-wrap;box-shadow:0 2px 5px #25404608}.bubble.mine{align-self:flex-end;background:#d9f1eb;border-color:#cfe7e1;border-radius:13px 0 13px 13px}.sender{font-weight:700;font-size:12px;color:#087f77;display:block;margin-bottom:5px}.timestamp{display:block;text-align:right;color:#607780;font-size:11px;margin-top:7px}.attachment{display:block;color:#076963;font-weight:650}.bubble audio{max-width:100%;display:block;margin:5px 0}.status{padding:0 20px;font-size:12px;color:#8c4831;min-height:18px}.composer{padding:12px 18px 18px;display:flex;align-items:center;gap:9px;background:white;border-top:1px solid var(--line)}.composer textarea{resize:none;min-height:44px;max-height:90px}.icon-btn{display:grid;place-items:center;flex:none;width:43px;height:43px;padding:0;font-size:23px;background:#eaf2f1;color:#196d65}.file{position:relative;margin:0;overflow:hidden;cursor:pointer}.file input{position:absolute;opacity:0;inset:0;cursor:pointer;width:100%;height:100%;margin:0}.send{flex:none}.mobile{display:none}.admin-body{padding:24px;overflow:auto}.stats{display:flex;gap:12px;flex-wrap:wrap}.stats>div{padding:18px;background:white;border-radius:14px;flex:1;min-width:100px}.stats span{display:block;color:var(--muted);font-size:12px}.stats strong{font-size:25px}.admin-form{display:flex;gap:8px;flex-wrap:wrap}.admin-form input{flex:1;min-width:150px}.admin-row{background:white;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;margin:6px 0;border-radius:8px}.admin-row b{flex:1}.audit-row{padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:13px}dialog{border:0;border-radius:18px;width:min(90vw,440px);padding:24px;box-shadow:0 20px 60px #0003}dialog::backdrop{background:#14273799}dialog h2{margin-top:0}#groupMembers{max-height:220px;overflow:auto}#groupMembers label{display:flex;align-items:center;gap:10px;margin:8px 0}#groupMembers input{width:auto;margin:0}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}@media(max-width:760px){.login{display:block;margin:3vh auto}.login-brand{padding:25px 27px}.login-brand h1{font-size:40px;letter-spacing:-2px}.login-brand .line,.login-brand small{display:none}.login-form{padding:28px}.workspace{grid-template-columns:54px minmax(0,1fr)}.rail{padding:12px 3px;gap:10px}.rail-btn{width:42px}.sidebar{grid-column:2}.chat,.admin{grid-column:2;display:none}.workspace.chat-open .sidebar{display:none}.workspace.chat-open .chat:not([hidden]),.workspace.admin-open .admin:not([hidden]){display:flex}.workspace.admin-open .sidebar{display:none}.mobile{display:grid}.chat-header{padding:12px 10px;min-height:62px;gap:7px}.chat-header .avatar{width:35px;height:35px}.timeline{padding:18px 10px}.bubble{max-width:90%}.composer{padding:8px;gap:5px}.icon-btn{width:36px;height:39px}.send{font-size:13px;padding:10px 7px}.banner{font-size:10px}.admin-body{padding:12px}}
+        #search{margin-top:14px}.welcome{align-self:center;text-align:center;margin:auto;max-width:440px;color:#516c75}.welcome .logo{margin:0 auto 20px}.welcome h2{color:#193c41;font-size:30px;letter-spacing:-1px}.welcome p{line-height:1.6}.welcome .primary{margin-top:16px}.pair-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.pair-actions button{flex:1}.wide{width:100%;margin-top:8px}.muted,.note{color:#627781;font-size:13px}.check{display:flex;align-items:center;gap:10px;font-size:13px}.check input{width:auto;margin:0}.verify-box{background:#e9f5ef;border:1px solid #cce5d9;border-radius:12px;padding:14px;overflow-wrap:anywhere}.verify-box strong{display:block;margin:10px 0;font-variant-numeric:tabular-nums;font-size:20px;letter-spacing:2px}.verify-box p{font-size:13px}dialog{max-height:92dvh;overflow:auto}dialog textarea{font-family:monospace;font-size:11px;word-break:break-all}#pairStatus{font-size:13px;color:#526b73}.peer .dot{width:9px;height:9px;border-radius:50%;background:#bb9558;margin-left:auto;flex:none}.peer .dot.ready{background:#098c6a}.peer .dot.off{background:#b2bdc1}.bubble .file-save{display:block;margin:7px 0;background:#e8f5f0;color:#076963;text-align:left}.empty{text-align:center;color:#627781}.sysmsg{align-self:center;max-width:90%;font-size:12px;color:#627781;background:#e6edec;padding:8px 12px;border-radius:9px}.status{overflow-wrap:anywhere}.peer small{overflow-wrap:anywhere}.chat-header small{overflow-wrap:anywhere}.account{overflow-wrap:anywhere}
+
+        </style></head><body>
+        <section id="start" class="login"><div class="login-brand"><span class="logo">LC</span><h1>LEVO<br>ComNet</h1><p>Direct · Eşler arası haberleşme</p><div class="line"></div><small>V2.1 ULTRA • Sunucusuz pilot</small></div><form id="startForm" class="login-form"><h2>Doğrudan bağlan</h2><p>Hesap açmadan, kendi cihazınızdan eşleşin.</p><label>Görünen adınız<input id="name" required maxlength="32" autocomplete="off" placeholder="Örn. Levent"></label><button class="primary" type="submit">Başlat</button><p class="warning">Mesajlar bu oturumun belleğinde kalır. Karşı cihaz açık ve bağlı olmalıdır. Her bağlantının güvenlik kodunu karşılaştırın.</p><p id="startStatus" role="status"></p></form></section>
+        <section id="workspace" class="workspace" hidden>
+        <nav class="rail"><span class="logo small">LC</span><button id="navChats" class="rail-btn selected" title="Sohbetler" aria-label="Sohbetler">☏</button><button id="navPair" class="rail-btn" title="Cihaz eşleştir" aria-label="Cihaz eşleştir">＋</button><button id="navHelp" class="rail-btn" title="Yardım" aria-label="Yardım">?</button><span class="rail-spacer"></span><button id="navExit" class="rail-btn" title="Oturumu bitir" aria-label="Oturumu bitir">⇥</button></nav>
+        <aside id="sidebar" class="sidebar"><div class="aside-top"><div><span class="eyebrow">LEVO DIRECT</span><h2>Sohbetler</h2></div><button id="newGroup" class="icon-btn" title="Yeni grup" aria-label="Yeni grup">＋</button></div><button id="pairButton" class="primary">＋ Cihaz eşleştir</button><input id="search" placeholder="Sohbet ara" aria-label="Sohbet ara"><div class="section-label">EŞLER VE GRUPLAR</div><div id="peers" class="peers"></div><div class="account"><div id="myAvatar" class="avatar"></div><div><b id="myName"></b><small id="network">Henüz eş yok</small></div></div></aside>
+        <main id="chat" class="chat"><header class="chat-header"><button id="back" class="icon-btn mobile" aria-label="Sohbet listesi">‹</button><div id="peerAvatar" class="avatar group">LC</div><div><h2 id="peerName">Bir cihaz eşleştirin</h2><small id="peerDetail">Bağlantı için internet sunucusu gerekmez</small></div><div class="right"><span class="pill">DIRECT</span></div></header><div class="banner">WebRTC / DTLS · Şifreli doğrudan bağlantı</div><div id="timeline" class="timeline"><div class="welcome"><span class="logo">LC</span><h2>İletişim doğrudan.</h2><p>İki cihazda uygulamayı başlatın. Eşleşme kodunu karşılıklı paylaşın ve güvenlik kodunu doğrulayın.</p><button id="welcomePair" class="primary">Cihaz eşleştir</button></div></div><div id="status" class="status" role="status"></div><form id="composer" class="composer"><label class="icon-btn file" title="Dosya ekle" aria-label="Dosya ekle">＋<input id="file" type="file" disabled></label><button type="button" id="mic" class="icon-btn" title="Ses kaydet" aria-label="Ses kaydet" disabled>●</button><textarea id="message" maxlength="2000" rows="1" placeholder="Önce eşleşin…" aria-label="Mesaj yaz" disabled></textarea><button id="send" class="primary send" type="submit" disabled>Gönder ↑</button></form></main></section>
+        <dialog id="pairDialog"><div><h2>Cihaz eşleştir</h2><p class="muted">İki cihazda da LEVO Direct açık olmalıdır. Her eş için yeni bir kod kullanın.</p><label class="check"><input id="internet" type="checkbox"> Farklı internet ağları için harici STUN kullan (isteğe bağlı)</label><p class="note">Varsayılan tamamen yerel ağdır. STUN yalnızca bağlantı keşfi sağlar; dış hizmete IP bilgisi gidebilir, bağlantı garantisi yoktur.</p><div class="pair-actions"><button id="makeOffer" class="primary">1 · Davet oluştur</button><button id="makeAnswer">2 · Daveti yanıtla</button></div><label for="incoming">Karşıdan gelen davet / yanıt kodu</label><textarea id="incoming" rows="3" placeholder="LEVO2.… kodunu buraya yapıştırın"></textarea><button id="applyAnswer" class="wide">3 · Yanıtı bağla (daveti oluşturan)</button><label for="outgoing">Karşı cihaza gönderilecek kod</label><textarea id="outgoing" readonly rows="3" placeholder="Kod oluşturulduğunda burada görünür"></textarea><div class="pair-actions"><button id="copyCode">Kodu kopyala</button><button id="shareCode">Kodu paylaş</button></div><p id="pairStatus" role="status"></p><div id="verify" hidden><div class="verify-box"><b>Güvenlik kodu</b><strong id="safety"></strong><p>Karşı cihazda aynı kodu ayrı, güvendiğiniz bir yoldan karşılaştırın. Aynı değilse reddedin.</p><div class="pair-actions"><button id="accept" class="primary">Kodlar aynı, doğrula</button><button id="reject">Reddet / kes</button></div></div></div><div class="dialog-actions"><button id="cancelPair">Eşleşmeyi iptal et</button><button id="closePair">Kapat</button></div></div></dialog>
+        <dialog id="groupDialog"><form id="groupForm"><h2>Yeni grup</h2><p>Üyelerin birbirleriyle ayrı ayrı eşleşmesi gerekir. Mesajlar yalnızca bağlı ve doğrulanmış üyelere gider.</p><label>Grup adı<input id="groupName" required maxlength="48"></label><div id="groupMembers"></div><div class="dialog-actions"><button type="button" id="cancelGroup">İptal</button><button class="primary">Oluştur</button></div></form></dialog>
+        <dialog id="helpDialog"><h2>Nasıl kullanılır?</h2><ol><li>İki cihazda uygulamayı başlatın. Mümkünse aynı Wi-Fi veya telefon hotspot'una bağlanın.</li><li>Birinci cihazda <b>Davet oluştur</b>; oluşan kodu ikinci cihaza aktarın.</li><li>İkinci cihazda kodu yapıştırın, <b>Daveti yanıtla</b>; yeni kodu birinciye aktarın.</li><li>Birinci cihaz gelen yanıtı yapıştırır ve <b>Yanıtı bağla</b> düğmesine basar.</li><li>İki cihazda görünen güvenlik kodu birebir aynıysa her iki cihazda doğrulayın.</li></ol><p>Kurumsal sunucu, hesap, bulut veri tabanı, arka plan bildirimi veya çevrimdışı teslimat yoktur. Oturumu kapatınca mesaj ve gruplar silinir. Dosya limiti 5 MB; yerel medya belleği 30 MB. Doğrulanmış eşlere bağlı olduğunuz sürece iletim yapılır.</p><p>Farklı ağlarda STUN ile NAT geçişi denenebilir; TURN kullanılmadığından bazı ağlarda bağlantı kurulamaz. Hassas veya gizlilik dereceli veri için onaylı bir ürün değildir.</p><div class="dialog-actions"><button id="closeHelp">Kapat</button></div></dialog>
+        <script>
+        "use strict";
+        const $=id=>document.getElementById(id), el=(tag,cls,t)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(t!==undefined)n.textContent=t;return n};
+        const MAX_FILE=5*1024*1024, MAX_MEDIA=30*1024*1024, CHUNK=12*1024, LIMIT_PEERS=12, LIMIT_ROOMS=20, MAX_MSG=200;
+        const peers=new Map(), rooms=new Map(), logs=new Map(), ids=new Map();let myName="",nodeId="",active=null,pending=null,working=false,mediaBytes=0,recorder=null,stream=null,recordTimer=null,session=0;
+        const native=()=>window.LevoDirect||null;
+        const id=()=>crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+        const validId=x=>typeof x==="string"&&/^[a-f0-9-]{24,40}$/.test(x);
+        const clean=(x,max)=>typeof x==="string"?x.replace(/[\x00-\x1f\x7f]/g," ").trim().slice(0,max):"";
+        const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+        const bytesB64=bytes=>{let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)};
+        const fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+        function encode(o){return "LEVO2."+bytesB64(new TextEncoder().encode(JSON.stringify(o))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+        function decode(s,expected){
+            s=s.trim().replace(/\s+/g,"");if(!s.startsWith("LEVO2.")||s.length>100000)throw Error("Geçersiz veya çok uzun eşleşme kodu.");
+            const v=JSON.parse(new TextDecoder().decode(fromB64(s.slice(6).replace(/-/g,"+").replace(/_/g,"/"))));
+            if(v.v!==2||v.type!==expected||!validId(v.sid)||!["lan","stun"].includes(v.mode)||typeof v.sdp!=="string"||v.sdp.length>65000||!/^v=0/m.test(v.sdp)||/^m=(audio|video)/m.test(v.sdp))throw Error("Eşleşme kodu bu sürümle uyumlu değil.");
+            fingerprints(v.sdp);return v
+        }
+        function fingerprints(sdp){
+            const matches=[...sdp.matchAll(/^a=fingerprint:sha-256 ([\da-fA-F:]+)\s*$/gm)].map(x=>x[1].replace(/:/g,"").toLowerCase());
+            const unique=[...new Set(matches)];
+            if(unique.length!==1||!/^[0-9a-f]{64}$/.test(unique[0]))throw Error("Güvenli DTLS kimliği doğrulanamadı.");return unique[0]
+        }
+        async function safetyCode(p){
+            const a=fingerprints(p.pc.localDescription.sdp),b=fingerprints(p.pc.remoteDescription.sdp);if(a===b)throw Error("Aynı bağlantı kimliği reddedildi.");
+            const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("LEVO2|"+p.sid+"|"+[a,b].sort().join("|")));
+            return [...new Uint8Array(digest).slice(0,12)].map(x=>x.toString(16).padStart(2,"0")).join("").match(/.{4}/g).join(" ").toUpperCase()
+        }
+        function status(s){$("status").textContent=s||""}
+        function pairStatus(s){$("pairStatus").textContent=s||""}
+        function verified(p){return !!(p&&p.localOk&&p.remoteOk&&p.remoteId&&p.dc?.readyState==="open"&&!p.closed)}
+        function openPair(){if(!$("pairDialog").open)$("pairDialog").showModal();renderPair()}
+        function renderPair(){
+            const p=pending;const ready=p&&!p.closed&&p.dc?.readyState==="open"&&p.safety;
+            $("verify").hidden=!ready;$("safety").textContent=ready?p.safety:"";
+            $("accept").disabled=!ready||p.localOk;$("reject").disabled=!p;$("cancelPair").disabled=!p||verified(p);$("copyCode").disabled=!$("outgoing").value;$("shareCode").disabled=!$("outgoing").value;
+            $("makeOffer").disabled=working||!!(p&&!p.closed&&!verified(p));$("makeAnswer").disabled=$("makeOffer").disabled;
+            $("applyAnswer").disabled=working||!p||p.closed||p.role!=="offer"||!!p.pc.remoteDescription;
+        }
+        function showChat(open){$("workspace").className="workspace"+(open?" chat-open":"")}
+        $("startForm").onsubmit=e=>{
+            e.preventDefault();if(!window.RTCPeerConnection||!crypto?.subtle||!window.TextEncoder){$("startStatus").textContent="Bu tarayıcı WebRTC veya güvenli kriptografi desteklemiyor. Güncel Chrome/Android System WebView kullanın.";return}
+            myName=clean($("name").value,32);if(!myName)return;nodeId=id();session++;$("myName").textContent=myName;$("myAvatar").textContent=myName.slice(0,2).toUpperCase();$("start").hidden=true;$("workspace").hidden=false;showChat(false);renderPeers();renderChat()
+        };
+        $("navChats").onclick=()=>showChat(false);$("back").onclick=()=>showChat(false);$("navPair").onclick=$("pairButton").onclick=openPair;
+        $("navHelp").onclick=()=>$("helpDialog").showModal();$("closeHelp").onclick=()=>$("helpDialog").close();
+        $("navExit").onclick=()=>{if(confirm("Oturum kapatılırsa bağlantılar ve mesajlar silinir. Devam edilsin mi?"))location.reload()};
+        $("closePair").onclick=()=>$("pairDialog").close();$("cancelPair").onclick=()=>{if(pending&&!verified(pending))closePeer(pending,"Eşleşme iptal edildi.");pending=null;$("outgoing").value="";$("incoming").value="";renderPair()};
+        $("copyCode").onclick=async()=>{const s=$("outgoing").value;if(!s)return;try{if(native())native().copyCode(s);else await navigator.clipboard.writeText(s);pairStatus("Kod kopyalandı.")}catch{$("outgoing").focus();$("outgoing").select();pairStatus("Kodu seçip kopyalayın.")}};
+        $("shareCode").onclick=async()=>{const s=$("outgoing").value;if(!s)return;try{if(native())native().shareCode(s);else if(navigator.share)await navigator.share({text:s});else{$("outgoing").focus();$("outgoing").select();pairStatus("Kodu kopyalayarak güvenilir bir kanalla aktarın.")}}catch{pairStatus("Paylaşım tamamlanmadı.")}};
+        function newPeer(sid,mode,role){
+            if([...peers.values()].filter(p=>!p.closed).length>=LIMIT_PEERS||peers.size>=30)throw Error("Bu oturumda en fazla 12 açık, 30 toplam eş bağlantısı.");
+            const config={iceServers:mode==="stun"?[{urls:"stun:stun.l.google.com:19302"}]:[]};
+            const p={sid,mode,role,pc:new RTCPeerConnection(config),dc:null,closed:false,localOk:false,remoteOk:false,remoteId:null,name:"Eşleşen cihaz",rx:new Map(),sending:false,created:Date.now()};
+            peers.set(sid,p);pending=p;
+            p.pc.onconnectionstatechange=()=>{
+                const st=p.pc.connectionState;if(st==="failed"||st==="closed"){closePeer(p,"Bağlantı sonlandı. Yeniden eşleşin.");return}
+                renderPeers();if(active==="p:"+sid)renderChat();if(pending===p&&!p.closed){if(st==="disconnected")pairStatus("Bağlantı kesiliyor; ağınızı kontrol edin.");renderPair()}
+            };
+            p.pc.oniceconnectionstatechange=()=>{if(p.pc.iceConnectionState==="failed")closePeer(p,"Ağ bağlantısı sağlanamadı. Aynı Wi-Fi/hotspot kullanın.")};
+            p.pc.onicecandidateerror=()=>{if(pending===p&&p.mode==="stun")pairStatus("Harici STUN yanıt vermeyebilir; yerel adaylar deneniyor.")};
+            p.pc.ondatachannel=e=>{if(p.role==="answer"&&!p.dc&&e.channel.label==="levo-direct-v2"&&e.channel.ordered)attachChannel(p,e.channel);else e.channel.close()};
+            if(role==="offer")attachChannel(p,p.pc.createDataChannel("levo-direct-v2",{ordered:true}));
+            // Timeout stale, unverified pairings; active verified peers are unaffected.
+            p.timeout=setTimeout(()=>{if(!verified(p))closePeer(p,"Eşleşme süresi doldu; yeni davet oluşturun.")},10*60*1000);
+            renderPeers();return p
+        }
+        async function gather(p,desc){
+            await p.pc.setLocalDescription(desc);
+            if(p.pc.iceGatheringState!=="complete")await new Promise((resolve,reject)=>{
+                const timer=setTimeout(()=>{p.pc.removeEventListener("icegatheringstatechange",check);reject(Error("Bağlantı adayları hazırlanamadı. Ağınızı kontrol edin."))},25000);
+                function check(){if(p.pc.iceGatheringState==="complete"){clearTimeout(timer);p.pc.removeEventListener("icegatheringstatechange",check);resolve()}}
+                p.pc.addEventListener("icegatheringstatechange",check);check()
+            });
+            if(!p.pc.localDescription||p.closed)throw Error("Eşleşme iptal edildi.");
+            fingerprints(p.pc.localDescription.sdp);return encode({v:2,type:desc.type,sid:p.sid,mode:p.mode,sdp:p.pc.localDescription.sdp})
+        }
+        async function pairAction(fn){
+            if(working)return;working=true;renderPair();try{await fn()}catch(e){pairStatus(e.message||"Eşleşme başarısız.");if(pending&&!verified(pending))closePeer(pending,e.message||"Eşleşme başarısız.")}finally{working=false;renderPair()}
+        }
+        $("makeOffer").onclick=()=>pairAction(async()=>{
+            const p=newPeer(id(),$("internet").checked?"stun":"lan","offer");$("outgoing").value="";$("incoming").value="";pairStatus("Davet hazırlanıyor…");$("outgoing").value=await gather(p,await p.pc.createOffer());pairStatus("Davet kodunu ikinci cihaza aktarın. Gelen yanıtı burada yapıştırın.")
+        });
+        $("makeAnswer").onclick=()=>pairAction(async()=>{
+            const v=decode($("incoming").value,"offer");if(peers.has(v.sid))throw Error("Bu davet daha önce işlendi. Yeni davet isteyin.");
+            if(v.mode==="stun"&&!$("internet").checked)throw Error("Davet STUN istiyor. Kabul ediyorsanız internet seçeneğini işaretleyin.");
+            const p=newPeer(v.sid,v.mode,"answer");$("outgoing").value="";pairStatus("Yanıt hazırlanıyor…");await p.pc.setRemoteDescription({type:"offer",sdp:v.sdp});$("outgoing").value=await gather(p,await p.pc.createAnswer());pairStatus("Yanıt kodunu daveti oluşturan cihaza aktarın.")
+        });
+        $("applyAnswer").onclick=()=>pairAction(async()=>{
+            const p=pending;if(!p||p.role!=="offer"||p.closed||p.pc.remoteDescription)throw Error("Açık bir davet yok.");
+            const v=decode($("incoming").value,"answer");if(v.sid!==p.sid||v.mode!==p.mode)throw Error("Yanıt başka bir davete ait.");
+            await p.pc.setRemoteDescription({type:"answer",sdp:v.sdp});pairStatus("Doğrudan bağlantı kuruluyor…")
+        });
+        function push(p,o){
+            if(!p.dc||p.dc.readyState!=="open"||p.closed)throw Error("Eş bağlantısı kapalı.");
+            p.dc.send(JSON.stringify(o))
+        }
+        function attachChannel(p,dc){p.dc=dc;dc.binaryType="arraybuffer";dc.onopen=async()=>{
+            try{p.safety=await safetyCode(p);push(p,{t:"hello",id:nodeId,n:myName});if(pending===p){pairStatus("Bağlantı kuruldu. İki cihazdaki güvenlik kodunu karşılaştırın.");renderPair()}renderPeers()}catch(e){closePeer(p,e.message)}
+        };dc.onclose=()=>closePeer(p,"Eş bağlantısı kapandı.");dc.onerror=()=>closePeer(p,"Veri kanalı hatası.");dc.onmessage=e=>{try{receive(p,e.data)}catch(err){status("Geçersiz veri reddedildi: "+err.message);closePeer(p,"Protokol doğrulaması başarısız.")}}}
+        function finishVerify(p){if(!verified(p))return;clearTimeout(p.timeout);if([...peers.values()].some(other=>other!==p&&verified(other)&&other.remoteId===p.remoteId)){closePeer(p,"Bu cihaz zaten eşleşmiş.");return}if(pending===p){pairStatus("İki cihaz da doğrulandı. Sohbet hazır.");renderPair()}renderPeers();if(!active)select("p:"+p.sid);else if(active==="p:"+p.sid)renderChat()}
+        $("accept").onclick=()=>{const p=pending;if(!p?.safety||p.closed||p.localOk)return;try{p.localOk=true;push(p,{t:"ok"});pairStatus("Karşı tarafın doğrulaması bekleniyor.");finishVerify(p);renderPair()}catch(e){closePeer(p,e.message)}};
+        $("reject").onclick=()=>{if(pending)closePeer(pending,"Güvenlik kodu reddedildi.");renderPair()};
+        function closePeer(p,why){
+            if(!p||p.closed)return;p.closed=true;clearTimeout(p.timeout);for(const x of p.rx.values())clearTimeout(x.timer);p.rx.clear();try{p.dc?.close();p.pc.close()}catch{}if(pending===p){pairStatus(why);if($("pairDialog").open)renderPair()}status(why);renderPeers();if(active==="p:"+p.sid||active?.startsWith("g:"))renderChat()
+        }
+        function groupPeers(room){return [...peers.values()].filter(p=>verified(p)&&room.members.some(m=>m.id===p.remoteId))}
+        function groupName(room){return room.label}
+        function roomKey(p,v){
+            if(v.room===null)return "p:"+p.sid;
+            if(!validId(v.room))throw Error("Geçersiz grup.");
+            const r=rooms.get(v.room);if(!r||!r.members.some(x=>x.id===p.remoteId)||!r.members.some(x=>x.id===nodeId))throw Error("Grup üyeliği doğrulanamadı.");return "g:"+r.id
+        }
+        function receive(p,data){
+            if(typeof data!=="string"||data.length>23000)throw Error("Paket boyutu geçersiz.");
+            const v=JSON.parse(data);if(!v||typeof v.t!=="string")throw Error("Geçersiz paket.");
+            if(v.t==="hello"){if(p.remoteId||!validId(v.id)||v.id===nodeId||!clean(v.n,32))throw Error("Geçersiz eş kimliği.");p.remoteId=v.id;p.name=clean(v.n,32);renderPeers();finishVerify(p);return}
+            if(v.t==="ok"){p.remoteOk=true;finishVerify(p);return}
+            if(!verified(p))throw Error("Doğrulanmamış eş.");
+            if(v.t==="group"){
+                if(!validId(v.id)||v.owner!==p.remoteId||!clean(v.label,48)||!Array.isArray(v.members)||v.members.length<2||v.members.length>LIMIT_PEERS+1||v.members.some(m=>!m||!validId(m.id)||!clean(m.name,32))||new Set(v.members.map(m=>m.id)).size!==v.members.length||!v.members.some(m=>m.id===nodeId)||!v.members.some(m=>m.id===p.remoteId))throw Error("Geçersiz grup daveti.");
+                if(rooms.has(v.id)||rooms.size>=LIMIT_ROOMS)return;
+                rooms.set(v.id,{id:v.id,owner:v.owner,label:clean(v.label,48),members:v.members.map(m=>({id:m.id,name:clean(m.name,32)}))});renderPeers();status("Yeni grup: "+clean(v.label,48));return
+            }
+            const key=roomKey(p,v);
+            if(!validId(v.id))throw Error("Geçersiz mesaj kimliği.");
+            if(v.t==="text"){
+                if(typeof v.body!=="string"||!v.body.trim()||v.body.length>2000)throw Error("Mesaj geçersiz.");
+                addMessage(key,{id:v.id,from:p.name,body:v.body,time:Date.now(),mine:false});return
+            }
+            if(v.t==="file"){
+                if(p.rx.has(v.id)||p.rx.size>=2||!Number.isInteger(v.size)||v.size<1||v.size>MAX_FILE||!clean(v.name,100)||!["file","voice"].includes(v.kind)||v.kind==="voice"&&!["audio/webm","audio/ogg","audio/mp4"].includes(v.mime))throw Error("Dosya başlığı geçersiz.");
+                const f={key,id:v.id,name:clean(v.name,100).replace(/[\\/]/g,"_"),size:v.size,kind:v.kind,mime:v.kind==="voice"?v.mime:"application/octet-stream",parts:[],received:0,offset:0};
+                f.timer=setTimeout(()=>{p.rx.delete(v.id);status("Eksik dosya aktarımı silindi.")},120000);p.rx.set(v.id,f);return
+            }
+            const f=p.rx.get(v.id);if(!f||f.key!==key)throw Error("Bilinmeyen dosya aktarımı.");
+            if(v.t==="chunk"){if(v.offset!==f.offset||typeof v.data!=="string"||v.data.length>CHUNK*4/3+8)throw Error("Parça geçersiz.");const b=fromB64(v.data);if(!b.length||b.length>CHUNK||f.received+b.length>f.size)throw Error("Parça boyutu geçersiz.");f.parts.push(b);f.received+=b.length;f.offset++;return}
+            if(v.t==="end"){clearTimeout(f.timer);p.rx.delete(v.id);if(f.received!==f.size)throw Error("Eksik dosya.");const blob=new Blob(f.parts,{type:f.mime});addMessage(key,{id:v.id,from:p.name,time:Date.now(),mine:false,kind:f.kind,name:f.name,blob});return}
+            throw Error("Bilinmeyen paket.")
+        }
+        function getLog(key){if(!logs.has(key))logs.set(key,[]);return logs.get(key)}
+        function forgetMessage(m){if(m.blob)mediaBytes-=m.blob.size;if(m.url)URL.revokeObjectURL(m.url)}
+        function addMessage(key,m){
+            const seen=ids.get(key)||new Set();if(seen.has(m.id))return;
+            seen.add(m.id);while(seen.size>500)seen.delete(seen.values().next().value);ids.set(key,seen);
+            if(m.blob){
+                while(mediaBytes+m.blob.size>MAX_MEDIA){
+                    let old=null,arr=null;
+                    for(const list of logs.values())for(const item of list)if(item.blob&&(!old||item.time<old.time)){old=item;arr=list}
+                    if(!old)break;forgetMessage(old);old.blob=null;old.url=null;old.body="Medya bellek sınırı nedeniyle silindi.";
+                }
+                mediaBytes+=m.blob.size;
+            }
+            const list=getLog(key);list.push(m);while(list.length>MAX_MSG)forgetMessage(list.shift());
+            if(active===key)draw(true);else renderPeers()
+        }
+        function draw(bottom){
+            const timeline=$("timeline");timeline.replaceChildren();
+            if(!active){const card=el("div","welcome");card.append(el("span","logo","LC"),el("h2",null,"İletişim doğrudan."),el("p",null,"Cihazları eşleştirip güvenlik kodunu karşılaştırın."));const b=el("button","primary","Cihaz eşleştir");b.onclick=openPair;card.append(b);timeline.append(card);return}
+            const list=getLog(active);if(!list.length)timeline.append(el("p","empty","Henüz mesaj yok."));
+            for(const m of list){const b=el("div","bubble"+(m.mine?" mine":""));b.append(el("span","sender",m.mine?"Siz":m.from));if(m.blob){if(m.kind==="voice"){if(!m.url)m.url=URL.createObjectURL(m.blob);const a=el("audio");a.controls=true;a.preload="none";a.src=m.url;b.append(a)}const save=el("button","file-save","↓ "+m.name+" · "+Math.ceil(m.blob.size/1024)+" KB");save.onclick=()=>saveFile(m);b.append(save)}else b.append(document.createTextNode(m.body||"Medya bulunmuyor."));b.append(el("span","timestamp",new Date(m.time).toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})+(m.note?" · "+m.note:"")));timeline.append(b)}
+            if(bottom)timeline.scrollTop=timeline.scrollHeight
+        }
+        async function saveFile(m){
+            try{if(native()){native().saveFile(m.name,bytesB64(new Uint8Array(await m.blob.arrayBuffer())));return}
+                const a=el("a");a.href=URL.createObjectURL(m.blob);a.download=m.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+            }catch(e){status("Dosya kaydedilemedi: "+e.message)}
+        }
+        function renderPeers(){
+            if(!myName)return;
+            const q=$("search").value.toLocaleLowerCase("tr").trim(),catalog=$("peers");catalog.replaceChildren();
+            const count=[...peers.values()].filter(verified).length;$("network").textContent=count+" doğrulanmış eş";
+            for(const p of peers.values()){if(q&&!p.name.toLocaleLowerCase("tr").includes(q))continue;const key="p:"+p.sid;const label=p.closed?"Bağlantı kapalı":verified(p)?"Doğrulandı":p.safety?"Güvenlik kodu bekleniyor":"Eşleşiyor";const b=el("button","peer"+(active===key?" active":""));b.append(el("span","avatar",p.name.slice(0,2).toUpperCase()));const c=el("span");c.append(el("b",null,p.name),el("small",null,label));b.append(c,el("span","dot"+(p.closed?" off":verified(p)?" ready":"")));b.onclick=()=>{if(!p.closed&&!verified(p)){pending=p;openPair()}else select(key)};catalog.append(b)}
+            for(const r of rooms.values()){if(q&&!r.label.toLocaleLowerCase("tr").includes(q))continue;const key="g:"+r.id;const b=el("button","peer"+(active===key?" active":""));b.append(el("span","avatar group","#"));const c=el("span");c.append(el("b",null,r.label),el("small",null,groupPeers(r).length+"/"+(r.members.length-1)+" üye bağlı"));b.append(c);b.onclick=()=>select(key);catalog.append(b)}
+        }
+        function select(key){if(recorder){status("Önce kaydı durdurun.");return}active=key;showChat(true);renderPeers();renderChat()}
+        function targets(key){
+            if(!key)return [];
+            if(key.startsWith("p:")){const p=peers.get(key.slice(2));return verified(p)?[p]:[]}
+            const r=rooms.get(key.slice(2));return r?groupPeers(r):[]
+        }
+        function renderChat(){
+            const p=active?.startsWith("p:")?peers.get(active.slice(2)):null,r=active?.startsWith("g:")?rooms.get(active.slice(2)):null;
+            const label=p?p.name:r?r.label:"Bir cihaz eşleştirin";$("peerName").textContent=label;$("peerAvatar").textContent=r?"#":p?p.name.slice(0,2).toUpperCase():"LC";
+            $("peerDetail").textContent=p?(verified(p)?"Doğrudan doğrulanmış bağlantı":"Bağlı değil"):r?groupPeers(r).length+"/"+(r.members.length-1)+" diğer üye bağlı":"Merkezi sunucu yok";
+            const enabled=targets(active).length>0;$("file").disabled=!enabled;$("mic").disabled=!enabled&&!recorder;$("send").disabled=!enabled;$("message").disabled=!enabled;$("message").placeholder=enabled?"Mesaj yaz…":"Önce eşleşin…";draw(true)
+        }
+        $("search").oninput=renderPeers;
+        $("composer").onsubmit=e=>{
+            e.preventDefault();const body=$("message").value.trim(),key=active,ps=targets(key);if(!body||!ps.length)return;
+            const ident=id(),room=key.startsWith("g:")?key.slice(2):null;let ok=0;
+            for(const p of ps)try{push(p,{t:"text",id:ident,room,body});ok++}catch{}
+            if(ok){const total=room?rooms.get(room).members.length-1:1;addMessage(key,{id:ident,body,mine:true,time:Date.now(),note:ok+"/"+total+" kanala yazıldı"});$("message").value="";status(ok<total?"Bazı üyeler bağlı değil; onlara teslim edilmedi.":"Kanal gönderimi tamamlandı; okundu/teslim alındı onayı değildir.")}
+            else status("Gönderilemedi.")
+        };
+        async function buffer(p){const until=Date.now()+30000;while(p.dc.bufferedAmount>256*1024){if(!verified(p)||Date.now()>until)throw Error("Bağlantı yavaş veya kapalı.");await sleep(25)}if(!verified(p))throw Error("Bağlantı kapalı.")}
+        async function sendBlob(blob,name,kind,mime,key){
+            if(!blob.size||blob.size>MAX_FILE)throw Error("Dosya boyutu 1 bayt–5 MB arasında olmalı.");
+            const ps=targets(key);if(!ps.length)throw Error("Bağlı ve doğrulanmış eş yok.");
+            const ident=id(),room=key.startsWith("g:")?key.slice(2):null,bytes=new Uint8Array(await blob.arrayBuffer());
+            name=clean(name,100).replace(/[\\/]/g,"_")||"dosya";let ok=0;
+            status("Dosya aktarılıyor…");
+            for(const p of ps){if(p.sending)continue;p.sending=true;try{
+                push(p,{t:"file",id:ident,room,name,size:bytes.length,kind,mime});
+                for(let i=0,offset=0;i<bytes.length;i+=CHUNK,offset++){await buffer(p);push(p,{t:"chunk",id:ident,room,offset,data:bytesB64(bytes.subarray(i,i+CHUNK))})}
+                await buffer(p);push(p,{t:"end",id:ident,room});ok++;
+            }catch{status("Bir dosya aktarımı tamamlanamadı.")}finally{p.sending=false}}
+            if(!ok)throw Error("Dosya gönderilemedi. Bağlantıyı kontrol edin.");
+            const total=room?rooms.get(room).members.length-1:1;
+            addMessage(key,{id:ident,mine:true,time:Date.now(),kind,name,blob,note:ok+"/"+total+" kanala yazıldı"});status(ok<total?"Bazı üyelere gönderilemedi.":"Dosya kanala yazıldı; alıcıda doğrulayın.")
+        }
+        $("file").onchange=async()=>{const file=$("file").files[0],key=active;$("file").value="";if(!file||!key)return;try{await sendBlob(file,file.name,"file","application/octet-stream",key)}catch(e){status(e.message)}};
+        function stopRecording(cancel=false){
+            clearTimeout(recordTimer);recordTimer=null;
+            if(recorder&&recorder.state!=="inactive"){if(cancel)recorder.onstop=null;recorder.stop()}
+            if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;recorder=null;$("mic").textContent="●";$("mic").title="Ses kaydet"
+        }
+        $("mic").onclick=async()=>{
+            if(recorder){stopRecording();return}
+            if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){status("Mikrofon veya ses kaydı desteklenmiyor. Ses dosyası gönderebilirsiniz.");return}
+            const key=active,stamp=session;try{
+                stream=await navigator.mediaDevices.getUserMedia({audio:true});if(session!==stamp||key!==active||!targets(key).length){stopRecording(true);return}
+                const mime=["audio/webm;codecs=opus","audio/mp4","audio/ogg;codecs=opus","audio/webm"].find(x=>MediaRecorder.isTypeSupported(x));if(!mime)throw Error("Ses kayıt biçimi desteklenmiyor.");
+                const r=new MediaRecorder(stream,{mimeType:mime});recorder=r;const parts=[];
+                r.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+                r.onstop=async()=>{const type=r.mimeType.split(";")[0];try{if(session===stamp)await sendBlob(new Blob(parts,{type}),"ses-"+Date.now()+"."+({"audio/webm":"webm","audio/mp4":"m4a","audio/ogg":"ogg"}[type]||"audio"),"voice",type,key)}catch(e){status(e.message)}};
+                r.onerror=()=>{stopRecording(true);status("Ses kaydı hatası.")};
+                r.start();$("mic").textContent="■";$("mic").title="Durdur ve gönder";status("Ses kaydı başladı. Tekrar dokunarak gönderin (azami 60 saniye).");recordTimer=setTimeout(()=>stopRecording(),60000)
+            }catch(e){stopRecording(true);status("Mikrofon kullanılamıyor: "+e.message)}
+        };
+        $("newGroup").onclick=()=>{
+            if(rooms.size>=LIMIT_ROOMS){status("Bu oturumdaki grup sınırı doldu.");return}
+            const ps=[...peers.values()].filter(verified);if(!ps.length){status("Önce en az bir cihaz eşleştirin.");return}
+            $("groupMembers").replaceChildren();for(const p of ps){const l=el("label");const c=el("input");c.type="checkbox";c.value=p.sid;l.append(c,document.createTextNode(p.name));$("groupMembers").append(l)}$("groupDialog").showModal()
+        };
+        $("cancelGroup").onclick=()=>$("groupDialog").close();
+        $("groupForm").onsubmit=e=>{
+            e.preventDefault();const label=clean($("groupName").value,48),chosen=[...$("groupMembers").querySelectorAll("input:checked")].map(x=>peers.get(x.value)).filter(verified);if(!label||!chosen.length){alert("Grup adı ve en az bir bağlı üye seçin.");return}
+            const room={id:id(),label,owner:nodeId,members:[{id:nodeId,name:myName},...chosen.map(p=>({id:p.remoteId,name:p.name}))]};rooms.set(room.id,room);let count=0;for(const p of chosen){try{push(p,{t:"group",...room});count++}catch{}}
+            $("groupDialog").close();$("groupName").value="";select("g:"+room.id);status(count+"/"+chosen.length+" davet kanala yazıldı. Üyelerin birbirleriyle de eşleşmesi gerekir.")
+        };
+        window.addEventListener("pagehide",()=>{stopRecording(true);for(const p of peers.values())try{p.pc.close()}catch{}});
+
+        </script></body></html>
+        LEVO_DIRECT_10
+        mkdir -p app/src/main/java/tr/levo/comnet
+        cat > app/src/main/java/tr/levo/comnet/MainActivity.java <<'LEVO_DIRECT_11'
+        package tr.levo.comnet;
+
+        import android.Manifest;
+        import android.app.Activity;
+        import android.app.AlertDialog;
+        import android.content.ClipData;
+        import android.content.ClipboardManager;
+        import android.content.Intent;
+        import android.content.ActivityNotFoundException;
+        import android.content.pm.PackageManager;
+        import android.net.Uri;
+        import android.os.Build;
+        import android.os.Bundle;
+        import android.util.Base64;
+        import android.view.WindowInsets;
+        import android.webkit.JavascriptInterface;
+        import android.webkit.PermissionRequest;
+        import android.webkit.ValueCallback;
+        import android.webkit.WebChromeClient;
+        import android.webkit.WebResourceRequest;
+        import android.webkit.WebResourceResponse;
+        import android.webkit.WebSettings;
+        import android.webkit.WebView;
+        import android.webkit.WebViewClient;
+        import android.widget.Toast;
+        import java.io.ByteArrayInputStream;
+        import java.io.OutputStream;
+        import java.util.Arrays;
+        import java.util.Collections;
+        import java.util.Map;
+        import java.util.HashMap;
+        import java.nio.charset.StandardCharsets;
+
+        public class MainActivity extends Activity {
+            private static final String ORIGIN="https://appassets.androidplatform.net";
+            private static final String PAGE=ORIGIN+"/index.html";
+            private static final int PICK=11,MIC=12,SAVE=13,MAX_BYTES=5*1024*1024;
+            private WebView web;
+            private ValueCallback<Uri[]> chooser;
+            private PermissionRequest mic;
+            private byte[] pendingSave;
+            private boolean dead;
+            @Override public void onCreate(Bundle state){
+                super.onCreate(state);
+                web=new WebView(this);setContentView(web);
+                if(Build.VERSION.SDK_INT>=30){
+                    web.setOnApplyWindowInsetsListener((v,in)->{
+                        android.graphics.Insets i=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                        v.setPadding(i.left,i.top,i.right,i.bottom);return in;
+                    });web.requestApplyInsets();
+                }else web.setFitsSystemWindows(true);
+                WebSettings settings=web.getSettings();
+                settings.setJavaScriptEnabled(true); // Only the immutable bundled page is allowed.
+                settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+                settings.setDomStorageEnabled(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);
+                settings.setMediaPlaybackRequiresUserGesture(true);
+                android.webkit.CookieManager.getInstance().setAcceptCookie(false);
+                web.setWebViewClient(new WebViewClient(){
+                    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !PAGE.equals(r.getUrl().toString());}
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                        if(PAGE.equals(r.getUrl().toString())&&"GET".equals(r.getMethod())){
+                            try{
+                                Map<String,String> h=new HashMap<>();
+                                h.put("Cache-Control","no-store");h.put("X-Content-Type-Options","nosniff");
+                                h.put("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; img-src data:; connect-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+                                return new WebResourceResponse("text/html","UTF-8",200,"OK",h,getAssets().open("index.html"));
+                            }catch(Exception ignored){}
+                        }
+                        return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream("Blocked".getBytes(StandardCharsets.UTF_8)));
+                    }
+                });
+                web.setWebChromeClient(new WebChromeClient(){
+                    @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){
+                        if(!PAGE.equals(v.getUrl())){cb.onReceiveValue(null);return true;}
+                        if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;
+                        try{
+                            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);
+                        }catch(ActivityNotFoundException ex){chooser.onReceiveValue(null);chooser=null;toast("Dosya seçici kullanılamıyor.");}
+                        return true;
+                    }
+                    @Override public void onPermissionRequest(PermissionRequest p){
+                        runOnUiThread(()->{
+                            if(!live()||!localOrigin(p)||!Arrays.asList(p.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)){p.deny();return;}
+                            if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)p.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                            else if(mic!=null)p.deny();
+                            else{mic=p;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC);}
+                        });
+                    }
+                    @Override public void onPermissionRequestCanceled(PermissionRequest p){if(mic==p)mic=null;}
+                });
+                // The bridge is exposed only to the bundled page; all network web content is blocked.
+                web.addJavascriptInterface(new Bridge(),"LevoDirect");
+                web.loadUrl(PAGE);
+            }
+            private boolean localOrigin(PermissionRequest p){String o=p.getOrigin().toString();return ORIGIN.equals(o)||(ORIGIN+"/").equals(o);}
+            private boolean live(){return !dead&&web!=null&&PAGE.equals(web.getUrl());}
+            private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+            public final class Bridge {
+                @JavascriptInterface public void copyCode(String code){
+                    if(code==null||!code.startsWith("LEVO2.")||code.length()>100000)return;
+                    runOnUiThread(()->{if(!live())return;ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("LEVO Direct eşleşme kodu",code));});
+                }
+                @JavascriptInterface public void shareCode(String code){
+                    if(code==null||!code.startsWith("LEVO2.")||code.length()>100000)return;
+                    runOnUiThread(()->{if(!live())return;Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,code);startActivity(Intent.createChooser(i,"Eşleşme kodunu paylaş"));});
+                }
+                @JavascriptInterface public void saveFile(String filename,String encoded){
+                    if(filename==null||encoded==null||encoded.length()>((MAX_BYTES+2)/3)*4)return;
+                    byte[] raw;
+                    try{raw=Base64.decode(encoded,Base64.DEFAULT);}catch(IllegalArgumentException e){return;}
+                    if(raw.length<1||raw.length>MAX_BYTES)return;
+                    String name=filename.replaceAll("[\\\\/\\p{Cntrl}]","_");
+                    if(name.length()>100)name=name.substring(0,100);
+                    final String safeName=name.isEmpty()?"levo-dosya":name;
+                    runOnUiThread(()->{
+                        if(!live())return;
+                        if(pendingSave!=null){toast("Önce mevcut dosya işlemini tamamlayın.");return;}
+                        pendingSave=raw;
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Dosyayı kaydet")
+                            .setMessage("Dosya seçtiğiniz konuma şifresiz kaydedilecektir. Bilmediğiniz dosyaları açmayın.")
+                            .setNegativeButton("İptal",(d,w)->pendingSave=null).setOnCancelListener(d->pendingSave=null)
+                            .setPositiveButton("Konum seç",(d,w)->{
+                                try{
+                                    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");i.putExtra(Intent.EXTRA_TITLE,safeName);
+                                    startActivityForResult(i,SAVE);
+                                }catch(ActivityNotFoundException e){pendingSave=null;toast("Dosya kaydetme aracı kullanılamıyor.");}
+                            }).show();
+                    });
+                }
+            }
+            @Override protected void onActivityResult(int req,int result,Intent data){
+                super.onActivityResult(req,result,data);
+                Uri u=result==RESULT_OK&&data!=null?data.getData():null;
+                if(req==PICK&&chooser!=null){
+                    chooser.onReceiveValue(u!=null&&"content".equals(u.getScheme())?new Uri[]{u}:null);chooser=null;
+                }else if(req==SAVE&&pendingSave!=null){
+                    byte[] raw=pendingSave;pendingSave=null;
+                    if(u!=null&&"content".equals(u.getScheme()))new Thread(()->{
+                        try(OutputStream out=getContentResolver().openOutputStream(u,"w")){
+                            if(out==null)throw new java.io.IOException("No output");out.write(raw);runOnUiThread(()->toast("Dosya kaydedildi."));
+                        }catch(Exception ex){runOnUiThread(()->toast("Dosya kaydedilemedi."));}
+                    },"levo-save").start();
+                }
+            }
+            @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+                super.onRequestPermissionsResult(request,permissions,grants);
+                if(request==MIC&&mic!=null){
+                    PermissionRequest p=mic;mic=null;
+                    if(live()&&localOrigin(p)&&grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED)p.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else p.deny();
+                }
+            }
+            @Override public void onBackPressed(){
+                new AlertDialog.Builder(this).setTitle("Oturumu bitir?").setMessage("Bağlantılar kapanacak, bu oturumun mesajları silinecek.").setNegativeButton("İptal",null).setPositiveButton("Kapat",(d,w)->finish()).show();
+            }
+            @Override protected void onDestroy(){
+                dead=true;
+                if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}
+                if(mic!=null){mic.deny();mic=null;}
+                pendingSave=null;
+                if(web!=null){web.removeJavascriptInterface("LevoDirect");web.stopLoading();web.destroy();web=null;}
+                super.onDestroy();
+            }
+        }
+        LEVO_DIRECT_11
+        mkdir -p app/src/main/res/drawable
+        cat > app/src/main/res/drawable/ic_levo.xml <<'LEVO_DIRECT_12'
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+            <path android:fillColor="#142737" android:pathData="M0,0H48V48H0Z"/>
+            <path android:fillColor="#58D9C4" android:pathData="M10,12H38V32H22L14,39V32H10Z"/>
+            <path android:fillColor="#142737" android:pathData="M16,19H32V22H16ZM16,25H29V28H16Z"/>
+        </vector>
+        LEVO_DIRECT_12
+        mkdir -p app/src/main/res/values
+        cat > app/src/main/res/values/styles.xml <<'LEVO_DIRECT_13'
+        <resources>
+            <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                <item name="android:fontFamily">sans</item>
+                <item name="android:colorAccent">#0B806F</item>
+                <item name="android:statusBarColor">#142737</item>
+                <item name="android:navigationBarColor">#142737</item>
+                <item name="android:windowLightStatusBar">false</item>
+            </style>
+        </resources>
+        LEVO_DIRECT_13
+        mkdir -p app/src/main/res/xml
+        cat > app/src/main/res/xml/network_security_config.xml <<'LEVO_DIRECT_14'
+        <network-security-config>
+            <base-config cleartextTrafficPermitted="false">
+                <trust-anchors><certificates src="system"/></trust-anchors>
+            </base-config>
+        </network-security-config>
+        LEVO_DIRECT_14
+        cp app/src/main/assets/index.html "$RUNNER_TEMP/levo-web/LEVO-ComNet-Direct-V2.1.html"
+        cp README.md "$RUNNER_TEMP/levo-web/README.md"
+    - name: Sunucusuz web dosyasi
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-WEB
+        path: ${{ runner.temp }}/levo-web/
+        if-no-files-found: error
+        retention-days: 14
+    - name: Kaynak ve test arsivi
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-SOURCE
+        path: ${{ runner.temp }}/levo-comnet/
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 14
+    - name: Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: HTML, JS, XML ve protokol kontrolleri
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP/levo-comnet"
+        python validate.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/structure.log"
+        node --check validate-app.js
+        node test_logic.cjs 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/protocol.log"
+    - name: Gercek Chromium WebRTC entegrasyon testi
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP/levo-comnet"
+        python -m pip install playwright==1.62.0 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/browser-install.log"
+        python -m playwright install --with-deps chromium 2>&1 | tee -a "$RUNNER_TEMP/levo-diagnostics/browser-install.log"
+        python test_browser.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/browser-integration.log"
+        cp desktop.png mobile.png "$RUNNER_TEMP/levo-diagnostics/"
+    - name: Java 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Android SDK kurulum ve dogrulama
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        # Runner imajindaki SDK'yi kullan; yoksa yazilabilir bir SDK olustur.
+        SDK=""
+        for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk "$HOME/.android/sdk"; do
+          if [[ -n "$candidate" && -d "$candidate" && -w "$candidate" ]]; then
+            SDK="$(cd "$candidate" && pwd -P)"
+            break
           fi
-          mkdir -p "$SDK"
-          export ANDROID_HOME="$SDK"
-          export ANDROID_SDK_ROOT="$SDK"
-          echo "Android SDK: $SDK"
+        done
+        if [[ -z "$SDK" ]]; then
+          SDK="$RUNNER_TEMP/android-sdk"
+        fi
+        mkdir -p "$SDK"
+        export ANDROID_HOME="$SDK"
+        export ANDROID_SDK_ROOT="$SDK"
+        echo "Android SDK: $SDK"
 
-          # PATH'te olmasa bile, kurulu sdkmanager'i tam yoluyla ara.
-          SDKMANAGER=""
-          for candidate in "$SDK"/cmdline-tools/latest/bin/sdkmanager "$SDK"/cmdline-tools/*/bin/sdkmanager "$SDK"/tools/bin/sdkmanager; do
-            if [[ -x "$candidate" ]] && "$candidate" --sdk_root="$SDK" --version >/dev/null 2>&1; then
-              SDKMANAGER="$candidate"
-              break
-            fi
-          done
-
-          # SDK Manager yoksa GitHub runner'ina bagimli olmadan kur.
-          # Sabit surum 12.0 (11076708): JDK 17 ile calisir.
-          if [[ -z "$SDKMANAGER" ]]; then
-            TMP="$(mktemp -d "$RUNNER_TEMP/comnet-android-sdk.XXXXXX")"
-            trap 'rm -rf "$TMP"' EXIT
-            ARCHIVE="$TMP/cmdline-tools.zip"
-            curl --fail --show-error --silent --location --retry 3 --connect-timeout 30 --max-time 300 \
-              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
-              --output "$ARCHIVE"
-            printf '%s  %s\n' '2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258' "$ARCHIVE" | sha256sum --check -
-            unzip -q "$ARCHIVE" -d "$TMP"
-            test -x "$TMP/cmdline-tools/bin/sdkmanager"
-            mkdir -p "$SDK/cmdline-tools"
-            INSTALL="$SDK/cmdline-tools/levo-11076708"
-            # Mevcut bozuk kurulumun uzerine yazmak yerine ayri dizin kullan.
-            if [[ -e "$INSTALL" ]]; then INSTALL="$(mktemp -d "$SDK/cmdline-tools/levo-11076708.XXXXXX")"; fi
-            mkdir -p "$INSTALL"
-            cp -a "$TMP/cmdline-tools/." "$INSTALL/"
-            SDKMANAGER="$INSTALL/bin/sdkmanager"
+        # PATH'te olmasa bile, kurulu sdkmanager'i tam yoluyla ara.
+        SDKMANAGER=""
+        for candidate in "$SDK"/cmdline-tools/latest/bin/sdkmanager "$SDK"/cmdline-tools/*/bin/sdkmanager "$SDK"/tools/bin/sdkmanager; do
+          if [[ -x "$candidate" ]] && "$candidate" --sdk_root="$SDK" --version >/dev/null 2>&1; then
+            SDKMANAGER="$candidate"
+            break
           fi
+        done
 
-          echo "SDK Manager: $SDKMANAGER"
-          "$SDKMANAGER" --sdk_root="$SDK" --version
+        # SDK Manager yoksa GitHub runner'ina bagimli olmadan kur.
+        # Sabit surum 12.0 (11076708): JDK 17 ile calisir.
+        if [[ -z "$SDKMANAGER" ]]; then
+          TMP="$(mktemp -d "$RUNNER_TEMP/comnet-android-sdk.XXXXXX")"
+          trap 'rm -rf "$TMP"' EXIT
+          ARCHIVE="$TMP/cmdline-tools.zip"
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 30 --max-time 300 \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            --output "$ARCHIVE"
+          printf '%s  %s\n' '2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258' "$ARCHIVE" | sha256sum --check -
+          unzip -q "$ARCHIVE" -d "$TMP"
+          test -x "$TMP/cmdline-tools/bin/sdkmanager"
+          mkdir -p "$SDK/cmdline-tools"
+          INSTALL="$SDK/cmdline-tools/levo-11076708"
+          # Mevcut bozuk kurulumun uzerine yazmak yerine ayri dizin kullan.
+          if [[ -e "$INSTALL" ]]; then INSTALL="$(mktemp -d "$SDK/cmdline-tools/levo-11076708.XXXXXX")"; fi
+          mkdir -p "$INSTALL"
+          cp -a "$TMP/cmdline-tools/." "$INSTALL/"
+          SDKMANAGER="$INSTALL/bin/sdkmanager"
+        fi
 
-          # SDK lisanslari ve paketler. yes programinin SIGPIPE cikisi hata sayilmaz;
-          # sdkmanager'in kendi hatalari ise islemi durdurur.
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null
-          set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK" --install \
-            'platform-tools' 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
+        echo "SDK Manager: $SDKMANAGER"
+        "$SDKMANAGER" --sdk_root="$SDK" --version
 
-          test -s "$SDK/platforms/android-35/android.jar"
-          test -x "$SDK/build-tools/34.0.0/aapt2"
-          test -x "$SDK/build-tools/35.0.0/zipalign"
-          test -x "$SDK/build-tools/35.0.0/apksigner"
-          "$SDK/build-tools/35.0.0/apksigner" version
+        # SDK lisanslari ve paketler. yes programinin SIGPIPE cikisi hata sayilmaz;
+        # sdkmanager'in kendi hatalari ise islemi durdurur.
+        set +o pipefail
+        yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null
+        set -o pipefail
+        "$SDKMANAGER" --sdk_root="$SDK" --install \
+          'platform-tools' 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
 
-          # Sonraki GitHub Actions adimlari ayni SDK konumunu kullanir.
-          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> "$GITHUB_ENV"
-          printf '%s\n%s\n%s\n' "$(dirname "$SDKMANAGER")" "$SDK/platform-tools" "$SDK/build-tools/35.0.0" >> "$GITHUB_PATH"
-          printf 'sdk.dir=%s\n' "$SDK" > "$RUNNER_TEMP/levo-comnet/local.properties"
-          echo "Android SDK 35 ve imzalama araclari hazir."
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-          cache-disabled: true
-      - name: Android lint ve release APK derleme
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/levo-comnet"
-          mkdir -p "$RUNNER_TEMP/levo-diagnostics"
-          DIAG="$RUNNER_TEMP/levo-diagnostics"
-          # All addresses are official Maven Central endpoints or the documented Google Cloud mirror.
-          # Probe the exact POM and JAR from the reported error without installing them manually.
-          endpoints=(
-            "https://repo.maven.apache.org/maven2/"
-            "https://repo1.maven.org/maven2/"
-            "https://maven-central.storage-download.googleapis.com/maven2/"
-          )
-          artifact="org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.20/kotlin-stdlib-jdk8-1.9.20"
-          reachable=()
-          unreachable=()
-          : > "$DIAG/repository-check.log"
-          for base in "${endpoints[@]}"; do
-            ok=true
-            for ext in pom jar; do
-              if http="$(curl --fail --silent --show-error --location                 --proto '=https' --proto-redir '=https'                 --connect-timeout 8 --max-time 20                 --output /dev/null --write-out '%{http_code}'                 "${base}${artifact}.${ext}" 2>>"$DIAG/repository-check.log")"; then
-                printf 'OK %s %s HTTP %s\n' "$base" "$ext" "$http" | tee -a "$DIAG/repository-check.log"
-              else
-                rc=$?
-                printf 'FAIL %s %s HTTP %s curl_exit=%s\n' "$base" "$ext" "${http:-unknown}" "$rc" | tee -a "$DIAG/repository-check.log"
-                ok=false
-              fi
-            done
-            if $ok; then reachable+=("$base"); else unreachable+=("$base"); fi
-          done
-          # A curl failure is diagnostic only: Gradle can still use its own network/cache path.
-          ordered=("${reachable[@]}" "${unreachable[@]}")
-          attempt=0
-          total="${#ordered[@]}"
-          for base in "${ordered[@]}"; do
-            attempt=$((attempt+1))
-            export COMNET_CENTRAL_URL="$base"
-            log="$DIAG/android-build-attempt-${attempt}.log"
-            printf 'Gradle attempt %s/%s: %s\n' "$attempt" "$total" "$base" | tee -a "$DIAG/repository-check.log"
-            if gradle --no-daemon --console=plain --stacktrace --refresh-dependencies lintRelease assembleRelease 2>&1 | tee "$log"; then
-              cp "$log" "$DIAG/android-build.log"
-              test -s app/build/outputs/apk/release/app-release-unsigned.apk
-              exit 0
+        test -s "$SDK/platforms/android-35/android.jar"
+        test -x "$SDK/build-tools/34.0.0/aapt2"
+        test -x "$SDK/build-tools/35.0.0/zipalign"
+        test -x "$SDK/build-tools/35.0.0/apksigner"
+        "$SDK/build-tools/35.0.0/apksigner" version
+
+        # Sonraki GitHub Actions adimlari ayni SDK konumunu kullanir.
+        printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> "$GITHUB_ENV"
+        printf '%s\n%s\n%s\n' "$(dirname "$SDKMANAGER")" "$SDK/platform-tools" "$SDK/build-tools/35.0.0" >> "$GITHUB_PATH"
+        printf 'sdk.dir=%s\n' "$SDK" > "$RUNNER_TEMP/levo-comnet/local.properties"
+        echo "Android SDK 35 ve imzalama araclari hazir."
+    - name: Gradle
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: '8.9'
+        cache-disabled: true
+    - name: Android lint ve release APK derleme
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP/levo-comnet"
+        mkdir -p "$RUNNER_TEMP/levo-diagnostics"
+        DIAG="$RUNNER_TEMP/levo-diagnostics"
+        # All addresses are official Maven Central endpoints or the documented Google Cloud mirror.
+        # Probe the exact POM and JAR from the reported error without installing them manually.
+        endpoints=(
+          "https://repo.maven.apache.org/maven2/"
+          "https://repo1.maven.org/maven2/"
+          "https://maven-central.storage-download.googleapis.com/maven2/"
+        )
+        artifact="org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.20/kotlin-stdlib-jdk8-1.9.20"
+        reachable=()
+        unreachable=()
+        : > "$DIAG/repository-check.log"
+        for base in "${endpoints[@]}"; do
+          ok=true
+          for ext in pom jar; do
+            if http="$(curl --fail --silent --show-error --location                 --proto '=https' --proto-redir '=https'                 --connect-timeout 8 --max-time 20                 --output /dev/null --write-out '%{http_code}'                 "${base}${artifact}.${ext}" 2>>"$DIAG/repository-check.log")"; then
+              printf 'OK %s %s HTTP %s\n' "$base" "$ext" "$http" | tee -a "$DIAG/repository-check.log"
             else
               rc=$?
+              printf 'FAIL %s %s HTTP %s curl_exit=%s\n' "$base" "$ext" "${http:-unknown}" "$rc" | tee -a "$DIAG/repository-check.log"
+              ok=false
             fi
-            cp "$log" "$DIAG/android-build.log"
-            # Only dependency/network errors may trigger another repository attempt.
-            # Real lint, compilation, or packaging issues stop immediately.
-            if (( attempt >= total )) || ! grep -Eiq               'Could not resolve|Could not find [[:alnum:]_.-]+:[[:alnum:]_.-]+:|Could not download|Could not (GET|HEAD|get resource)|Read timed out|Connection (timed out|reset)|UnknownHostException|Temporary failure in name resolution|PKIX path building failed' "$log"; then
-              exit "$rc"
-            fi
-            echo "::warning::Bagimlilik indirme hatasi; alternatif resmi Maven deposuyla tekrar denenecek."
-            sleep "$((attempt*5))"
           done
-          exit 1
-      - name: APK imzala ve dogrula
-        shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.COMNET_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.COMNET_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.COMNET_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.COMNET_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-          KEYSTORE="$RUNNER_TEMP/comnet-signing.p12"
-          ALIGNED="$RUNNER_TEMP/comnet-aligned.apk"
-          trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
-          if [[ -n "$KEYSTORE_B64" || -n "$STORE_PASSWORD" || -n "$KEY_ALIAS" || -n "$KEY_PASSWORD" ]]; then
-            if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
-              echo "::error::Kalici imza icin dort secret birlikte gerekli."
-              exit 1
-            fi
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          if $ok; then reachable+=("$base"); else unreachable+=("$base"); fi
+        done
+        # A curl failure is diagnostic only: Gradle can still use its own network/cache path.
+        ordered=("${reachable[@]}" "${unreachable[@]}")
+        attempt=0
+        total="${#ordered[@]}"
+        for base in "${ordered[@]}"; do
+          attempt=$((attempt+1))
+          export COMNET_CENTRAL_URL="$base"
+          log="$DIAG/android-build-attempt-${attempt}.log"
+          printf 'Gradle attempt %s/%s: %s\n' "$attempt" "$total" "$base" | tee -a "$DIAG/repository-check.log"
+          if gradle --no-daemon --console=plain --stacktrace --refresh-dependencies lintRelease assembleRelease 2>&1 | tee "$log"; then
+            cp "$log" "$DIAG/android-build.log"
+            test -s app/build/outputs/apk/release/app-release-unsigned.apk
+            exit 0
           else
-            export STORE_PASSWORD="$(openssl rand -hex 24)"
-            export KEY_PASSWORD="$STORE_PASSWORD"
-            export KEY_ALIAS=levo-pilot
-            keytool -genkeypair -keystore "$KEYSTORE" -storetype PKCS12 -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=LEVO ComNet Pilot" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -noprompt
-            echo "::warning::Bu pilot icin gecici imza kullaniliyor; sonraki APK guncellemesi icin kalici anahtar gerekli."
+            rc=$?
           fi
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          src="$RUNNER_TEMP/levo-comnet/app/build/outputs/apk/release/app-release-unsigned.apk"
-          dest="$RUNNER_TEMP/levo-apk"
-          mkdir -p "$dest"
-          "$tools/zipalign" -f -p 4 "$src" "$ALIGNED"
-          "$tools/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$dest/LEVO-ComNet-V1-release-signed.apk" "$ALIGNED"
-          "$tools/zipalign" -c -p 4 "$dest/LEVO-ComNet-V1-release-signed.apk"
-          "$tools/apksigner" verify --verbose --print-certs "$dest/LEVO-ComNet-V1-release-signed.apk"
-          cd "$dest"
-          sha256sum LEVO-ComNet-V1-release-signed.apk > SHA256SUMS.txt
-      - name: APK indirilebilir ciktisi
-        uses: actions/upload-artifact@v4
-        with:
-          name: LEVO-ComNet-V1-APK
-          path: ${{ runner.temp }}/levo-apk/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Lint raporlari
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: LEVO-ComNet-V1-LINT
-          path: ${{ runner.temp }}/levo-comnet/app/build/reports/lint-results-release.*
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Derleme teshis kayitlari
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: LEVO-ComNet-V1-DIAGNOSTICS
-          path: ${{ runner.temp }}/levo-diagnostics/
-          if-no-files-found: ignore
-          retention-days: 14
+          cp "$log" "$DIAG/android-build.log"
+          # Only dependency/network errors may trigger another repository attempt.
+          # Real lint, compilation, or packaging issues stop immediately.
+          if (( attempt >= total )) || ! grep -Eiq               'Could not resolve|Could not find [[:alnum:]_.-]+:[[:alnum:]_.-]+:|Could not download|Could not (GET|HEAD|get resource)|Read timed out|Connection (timed out|reset)|UnknownHostException|Temporary failure in name resolution|PKIX path building failed' "$log"; then
+            exit "$rc"
+          fi
+          echo "::warning::Bagimlilik indirme hatasi; alternatif resmi Maven deposuyla tekrar denenecek."
+          sleep "$((attempt*5))"
+        done
+        exit 1
+    - name: APK imzala ve dogrula
+      shell: bash
+      env:
+        KEYSTORE_B64: ${{ secrets.COMNET_KEYSTORE_B64 }}
+        STORE_PASSWORD: ${{ secrets.COMNET_STORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.COMNET_KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.COMNET_KEY_PASSWORD }}
+      run: |
+        set -euo pipefail
+        umask 077
+        KEYSTORE="$RUNNER_TEMP/comnet-signing.p12"
+        ALIGNED="$RUNNER_TEMP/comnet-aligned.apk"
+        trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
+        if [[ -n "$KEYSTORE_B64" || -n "$STORE_PASSWORD" || -n "$KEY_ALIAS" || -n "$KEY_PASSWORD" ]]; then
+          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Kalici imza icin dort secret birlikte gerekli."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+        else
+          export STORE_PASSWORD="$(openssl rand -hex 24)"
+          export KEY_PASSWORD="$STORE_PASSWORD"
+          export KEY_ALIAS=levo-pilot
+          keytool -genkeypair -keystore "$KEYSTORE" -storetype PKCS12 -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=LEVO ComNet Direct Pilot" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -noprompt
+          echo "::warning::Bu pilot icin gecici imza kullaniliyor; sonraki APK guncellemesi icin kalici anahtar gerekli."
+        fi
+        tools="$ANDROID_HOME/build-tools/35.0.0"
+        src="$RUNNER_TEMP/levo-comnet/app/build/outputs/apk/release/app-release-unsigned.apk"
+        dest="$RUNNER_TEMP/levo-apk"
+        mkdir -p "$dest"
+        "$tools/zipalign" -f -p 4 "$src" "$ALIGNED"
+        "$tools/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$dest/LEVO-ComNet-Direct-V2.1-release-signed.apk" "$ALIGNED"
+        "$tools/zipalign" -c -p 4 "$dest/LEVO-ComNet-Direct-V2.1-release-signed.apk"
+        "$tools/apksigner" verify --verbose --print-certs "$dest/LEVO-ComNet-Direct-V2.1-release-signed.apk"
+        cd "$dest"
+        sha256sum LEVO-ComNet-Direct-V2.1-release-signed.apk > SHA256SUMS.txt
+    - name: APK indirilebilir ciktisi
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-APK
+        path: ${{ runner.temp }}/levo-apk/
+        if-no-files-found: error
+        retention-days: 14
+    - name: Lint raporlari
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-LINT
+        path: ${{ runner.temp }}/levo-comnet/app/build/reports/lint-results-release.*
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Derleme teshis kayitlari
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-DIAGNOSTICS
+        path: ${{ runner.temp }}/levo-diagnostics/
+        if-no-files-found: ignore
+        retention-days: 14
