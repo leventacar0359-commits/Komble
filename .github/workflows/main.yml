@@ -50,6 +50,9 @@ jobs:
           İlk sürüm Android Java (platform API'leri), Android Gradle Plugin 8.7.3 / Gradle 8.9 / Java 17 / SDK 35. Paket: tr.levo.comnet.
           GitHub'dan önce burada Android SDK/Gradle ortamı mevcut olmadığından gerçek APK derleme ve Android cihaz testi yapılmadı.
           CI, sunucu testlerinden ve Android lint/derlemesinden geçtikten sonra APK'yı imzalar, zipalign ve apksigner doğrulaması yapar.
+          V1.0.1 düzeltmesi: Android API 26 ile uyumsuz tema öğesi kaldırıldı; minSdk 26 korunur.
+          Başarısız çalışmada Artifacts altındaki LEVO-ComNet-V1-LINT ve LEVO-ComNet-V1-DIAGNOSTICS
+          çıktılarını inceleyin (ilgili aşamalar çalıştıysa). Lint hataları derlemeyi durdurmaya devam eder.
           
           ## 2. İnternet sunucusu kurma
           
@@ -132,8 +135,8 @@ jobs:
                   applicationId 'tr.levo.comnet'
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
-                  versionName '1.0-pilot'
+                  versionCode 2
+                  versionName '1.0.1-pilot'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -437,7 +440,6 @@ jobs:
                   <item name="android:statusBarColor">#142737</item>
                   <item name="android:navigationBarColor">#142737</item>
                   <item name="android:windowLightStatusBar">false</item>
-                  <item name="android:windowLightNavigationBar">false</item>
               </style>
           </resources>
           LEVO_FILE_407
@@ -856,8 +858,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/levo-comnet/server"
-          python3 -m unittest -v test_app.py
-          COMNET_DOMAIN=example.com docker compose config -q
+          mkdir -p "$RUNNER_TEMP/levo-diagnostics"
+          python3 -m unittest -v test_app.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/server-tests.log"
+          COMNET_DOMAIN=example.com docker compose config -q 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/compose-check.log"
           mkdir -p "$RUNNER_TEMP/levo-server"
           cp app.py test_app.py Dockerfile compose.yml Caddyfile .env.example .dockerignore "$RUNNER_TEMP/levo-server/"
           cp ../README.md "$RUNNER_TEMP/levo-server/README.md"
@@ -957,7 +960,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/levo-comnet"
-          gradle --no-daemon lintRelease assembleRelease
+          mkdir -p "$RUNNER_TEMP/levo-diagnostics"
+          gradle --no-daemon --console=plain --stacktrace lintRelease assembleRelease 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/android-build.log"
       - name: APK imzala ve dogrula
         shell: bash
         env:
@@ -1007,5 +1011,14 @@ jobs:
         with:
           name: LEVO-ComNet-V1-LINT
           path: ${{ runner.temp }}/levo-comnet/app/build/reports/lint-results-release.*
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Derleme teshis kayitlari
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LEVO-ComNet-V1-DIAGNOSTICS
+          path: ${{ runner.temp }}/levo-diagnostics/
           if-no-files-found: ignore
           retention-days: 14
