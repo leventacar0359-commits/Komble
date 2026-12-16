@@ -1,0 +1,943 @@
+name: LEVO ComNet - APK
+'on':
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/main.yml'
+permissions:
+  contents: read
+concurrency:
+  group: levo-comnet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Kaynak kodlarini olustur
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/levo-comnet"
+          cd "$RUNNER_TEMP/levo-comnet"
+          mkdir -p .
+          cat > .gitignore <<'LEVO_FILE_0'
+          .gradle/
+          **/build/
+          **/__pycache__/
+          *.sqlite3*
+          *.jks
+          *.keystore
+          local.properties
+          server/.env
+          LEVO_FILE_0
+          mkdir -p .
+          cat > README.md <<'LEVO_FILE_11'
+          # LEVO ComNet V1 Pilot
+          16.12.2026 — Sivil/kurumsal mesajlaşma deneme sürümü. Üretim güvenlik onayı değildir.
+          
+          ## 1. Sadece tek dosyayla GitHub üzerinden APK
+          1. GitHub'da özel (**Private**) bir depo açın. README ekleyip varsayılan dalı oluşturun.
+          2. Add file > Create new file; dosya adı **.github/workflows/main.yml**.
+          3. Verilen LEVO-ComNet-V1-main.yml dosyasının tamamını bu dosyaya yapıştırın; Commit changes.
+          4. Actions > LEVO ComNet - APK > Run workflow (veya ilk commit ile tetiklenen çalışmayı açın).
+          5. Yeşil sonuçtan sonra çalışma özetinde **Artifacts** > **LEVO-ComNet-V1-APK**. ZIP'i indirin.
+          6. ZIP içindeki LEVO-ComNet-V1-release-signed.apk dosyasını çıkarıp Android 8+ cihazda açın. Yalnızca kendi deponuzun çıktısını kurun; kurulum yetkisini sonra kaldırın.
+          7. Sunucu için aynı çalışmadaki **LEVO-ComNet-V1-SERVER** çıktısını indirin.
+          
+          GitHub Actions'ın görevi derlemektir; sohbet sunucusunu sürekli çalıştırmaz. Bu işlem için GitHub hesabı ve Actions kullanım hakkı gerekir.
+          İlk sürüm Android Java (platform API'leri), Android Gradle Plugin 8.7.3 / Gradle 8.9 / Java 17 / SDK 35. Paket: tr.levo.comnet.
+          GitHub'dan önce burada Android SDK/Gradle ortamı mevcut olmadığından gerçek APK derleme ve Android cihaz testi yapılmadı.
+          CI, sunucu testlerinden ve Android lint/derlemesinden geçtikten sonra APK'yı imzalar, zipalign ve apksigner doğrulaması yapar.
+          
+          ## 2. İnternet sunucusu kurma
+          
+          Sadece güvenilir, deneme amaçlı bir Linux sunucusu üzerinde Docker Engine ve Compose v2 kurulu olmalı.
+          Ana alan adını (ör. mesaj.example.com yerine kendi gerçek alan adınız) sunucunun IP'sine yöneltin.
+          HTTPS sertifikası için Caddy'nin ACME doğrulamasına uygun DNS ve bağlantı şartlarını sağlayın;
+          80 / 443 portlarını erişim ihtiyacına göre açın. API'nin 8000 portunu internete açmayın.
+          Sunucu arşivini çıkartın. Sunucu klasöründe:
+          
+              cp .env.example .env
+              # .env dosyasındaki COMNET_DOMAIN değerini gerçek alan adınızla değiştirin.
+              docker compose up -d --build
+              docker compose ps
+              docker compose exec api python app.py adduser alice
+              docker compose exec api python app.py adduser bob
+          
+          Kullanıcı parolaları istemde girilir. Güçlü, benzersiz parola kullanın. Hazır/default hesap yoktur.
+          İki telefonda aynı HTTPS sunucu adresini girin, farklı hesaplarla oturum açın.
+          Genel kurum grubunda veya açılır listeden karşı tarafı seçip mesaj gönderin.
+          Hesap kapatma (tüm erişim belirteçlerini de iptal eder):
+          
+              docker compose exec api python app.py disable alice
+          
+          Hizmet kontrolü: https://KENDI_ALAN_ADINIZ/health (JSON status=ok).
+          Günlükler: docker compose logs --tail 100 api proxy
+          Veri kalıcılığı: comnet-data Docker volume. Yedekleme, saklama ve silme politikasını yönetici belirlemeli.
+          Docker kurulumunu ve hassas olmayan testleri önce izole bir ortamda doğrulayın.
+          Kapalı intranette yalnızca yerel erişilen HTTPS sunucusu kullanılabilir; istemci sistem CA'sınca
+          güvenilen geçerli sertifika ister. Özel CA dağıtımı gerekiyorsa kurumsal yönetim ve güvenlik
+          onayıyla ayrı ağ güvenlik yapılandırması gerekir. İnternet bağlantısı gerekmeyen sunucunun
+          Docker imajları ve bağımlılıkları önceden sağlanmalıdır.
+          
+          ## 3. İmzalama ve güncelleme
+          İlk denemede CI yalnızca o çalışmaya özgü geçici imzalama anahtarı üretir. Aynı uygulamaya sonraki
+          APK'yı yüklerken imza uyuşmazsa önce pilotu kaldırmak gerekir; cihazdaki yerel ayarlar silinir.
+          Düzenli güncellemeler için kendinize ait güvenli anahtar kullanın; anahtarı Git deposuna yazmayın.
+          Repository Settings > Secrets and variables > Actions > New repository secret:
+          - COMNET_KEYSTORE_B64: özel keystore dosyasının base64 karşılığı (tek satır)
+          - COMNET_STORE_PASSWORD: keystore parolası
+          - COMNET_KEY_ALIAS: anahtar adı
+          - COMNET_KEY_PASSWORD: anahtar parolası
+          Dördü birlikte sağlanır. Anahtarı yedekleyin ve erişimi kısıtlayın. İmza anahtarı çıktılara dahil edilmez.
+          Her yeni dağıtımda app/build.gradle içindeki versionCode değerini artırın. Tek dosyalık iş akışı
+          kullanılıyorsa workflow içindeki oluşturulan build.gradle bölümünü değiştirin.
+          
+          ## 4. Uygulama kapsamı ve doğrulama
+          - Birebir metin mesajlaşma, tüm yetkili hesaplara açık tek genel grup, kullanıcı listesi.
+          - Sunucu SQLite veritabanında son 100 mesajı sohbet başına gösterir; mesajlar kalıcıdır.
+          - Sunucuya ulaşamayan istemci, oturum ve işlem açık kaldığı sürece en fazla 50 gönderimi bellekte
+            tutar ve bağlantı dönünce yeniden dener. Uygulama kapanınca veya oturum sona erince bu sıra silinir.
+            Gönderici + UUID ile tekrar denemeler çift kayıt oluşturmaz.
+          - Oturum belirteci yalnızca bellekte; çıkış yapıldığında sunucuda iptal isteği. Sunucu oturumu 12 saat
+            içinde sona erer. Çevrimdışı çıkışta sunucu iptali hemen yapılamaz.
+          - HTTPS sertifika denetimi normal Android sistem güven deposuna dayanır. HTTP ve yönlendirme kapalı.
+          - Parola: benzersiz salt'lı PBKDF2-HMAC-SHA256; token özet olarak saklanır. Bu, bir sertifikasyon değildir.
+          - **Mesajlar sunucuda açık metin olarak saklanır. Uçtan uca şifreleme ve SQLCipher yoktur.**
+            Hassas, kişisel, gizlilik dereceli veya operasyonel bilgi kullanılmamalıdır.
+          - Arka plan bildirimleri, internet/intranet arasında otomatik taşıyıcı değiştirme, medya ve aramalar,
+            WebRTC/PTT, federasyon, donanım telsizi, mesh ve taktik konum özellikleri bu pilotta yoktur.
+          - Sunucu yüksek erişilebilirlik/penetrasyon testi, veri saklama otomasyonu, MFA, kurumsal kimlik
+            sağlayıcısı ve bağımsız üretim güvenlik denetimine sahip değildir.
+          
+          Yerel test: cd server && python -m unittest -v test_app.py
+          Başarı: 11 sunucu birim/entegrasyon testi (yetki, doğrudan mesaj izolasyonu, grup, yeniden gönderim,
+          doğrulama, çıkış, hesap iptali, kimlik bilgisi saklama, giriş kısıtı).
+          Bu testler TLS, fiziksel telefon veya Android APK testleri değildir. Docker dağıtımı burada çalıştırılmadı.
+          Referanslar:
+          - https://developer.android.com/build/releases/agp-8-7-0-release-notes
+          - https://developer.android.com/build/building-cmdline
+          - https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts
+          - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+          LEVO_FILE_11
+          mkdir -p app
+          cat > app/build.gradle <<'LEVO_FILE_101'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'tr.levo.comnet'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'tr.levo.comnet'
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0-pilot'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              // CI signs the unsigned release externally with the selected keystore.
+              buildTypes { release { minifyEnabled false } }
+          }
+          LEVO_FILE_101
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'LEVO_FILE_122'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="LEVO ComNet" android:theme="@style/AppTheme"
+                  android:icon="@drawable/ic_levo" android:allowBackup="false"
+                  android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          LEVO_FILE_122
+          mkdir -p app/src/main/java/tr/levo/comnet
+          cat > app/src/main/java/tr/levo/comnet/Api.java <<'LEVO_FILE_140'
+          package tr.levo.comnet;
+          import java.net.URI;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+          import java.io.InputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.net.HttpURLConnection;
+          import javax.net.ssl.HttpsURLConnection;
+          import org.json.JSONObject;
+          import java.io.IOException;
+          
+          final class Api {
+              static final class Failure extends IOException {
+                  final int code;
+                  Failure(int code, String message) { super(message); this.code=code; }
+              }
+              static String origin(String input) throws Exception {
+                  URI uri = new URI(input.trim());
+                  String path = uri.getRawPath();
+                  if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null
+                      || uri.getRawUserInfo()!=null || uri.getRawQuery()!=null || uri.getRawFragment()!=null
+                      || (path!=null && !path.isEmpty() && !path.equals("/")) || uri.getPort()==0
+                      || uri.getPort()>65535) throw new IOException("Geçerli HTTPS sunucu adresi girin.");
+                  return new URI("https", null, uri.getHost(), uri.getPort(), null, null, null).toString();
+              }
+              static JSONObject request(String origin, String endpoint, String token, JSONObject body) throws Exception {
+                  HttpsURLConnection conn = (HttpsURLConnection)new URL(origin+endpoint).openConnection();
+                  conn.setInstanceFollowRedirects(false);
+                  conn.setConnectTimeout(6000);
+                  conn.setReadTimeout(8000);
+                  conn.setRequestProperty("Accept","application/json");
+                  if (token!=null) conn.setRequestProperty("Authorization","Bearer "+token);
+                  try {
+                      if (body!=null) {
+                          byte[] data=body.toString().getBytes(StandardCharsets.UTF_8);
+                          conn.setRequestMethod("POST");
+                          conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
+                          conn.setDoOutput(true);
+                          conn.setFixedLengthStreamingMode(data.length);
+                          try (java.io.OutputStream out=conn.getOutputStream()) { out.write(data); }
+                      }
+                      int code=conn.getResponseCode();
+                      InputStream stream=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
+                      ByteArrayOutputStream out=new ByteArrayOutputStream();
+                      if (stream!=null) try (InputStream in=stream) {
+                          byte[] buf=new byte[4096]; int n;
+                          while ((n=in.read(buf))!=-1) { if(out.size()+n>1024*1024) throw new IOException("Yanıt çok büyük."); out.write(buf,0,n); }
+                      }
+                      if (code<200||code>=300) throw new Failure(code, "Sunucu yanıtı: "+code);
+                      return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+                  } finally { conn.disconnect(); }
+              }
+          }
+          LEVO_FILE_140
+          mkdir -p app/src/main/java/tr/levo/comnet
+          cat > app/src/main/java/tr/levo/comnet/MainActivity.java <<'LEVO_FILE_196'
+          package tr.levo.comnet;
+          
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.widget.*;
+          import android.text.InputType;
+          import org.json.*;
+          import java.util.ArrayList;
+          import java.util.UUID;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.net.URLEncoder;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
+          
+          public class MainActivity extends Activity {
+              private static final int NAVY=0xff142737, TEAL=0xff096c60, PAPER=0xffeef3f3, INK=0xff172e3c, MUTED=0xff526b73;
+              private final Handler handler=new Handler(Looper.getMainLooper());
+              private final ExecutorService io=Executors.newSingleThreadExecutor();
+              private final ArrayList<Pending> pending=new ArrayList<>();
+              private final ArrayList<String> peers=new ArrayList<>();
+              private final Runnable tick=new Runnable(){ public void run(){ refresh(); if(active)handler.postDelayed(this,4000); }};
+              private LinearLayout root, timeline;
+              private TextView status;
+              private ScrollView scroll;
+              private EditText compose;
+              private Spinner recipient;
+              private String server, username, token, peer="*";
+              private boolean active, busy, destroyed, swapping;
+              private int generation;
+              private JSONArray history=new JSONArray();
+              private static final class Pending {
+                  final String id=UUID.randomUUID().toString(), to, body;
+                  Pending(String to,String body){this.to=to;this.body=body;}
+              }
+              private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+              private TextView label(String value,int size,int color,boolean bold){
+                  TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
+                  if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;
+              }
+              private GradientDrawable bg(int color,int radius){
+                  GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;
+              }
+              private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+              private Button button(String name){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(TEAL));return b;}
+              private EditText input(String hint,int type){
+                  EditText e=new EditText(this);e.setHint(hint);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setInputType(type);e.setSingleLine(true);e.setTextSize(16);return e;
+              }
+              private LinearLayout page(){
+                  LinearLayout l=vertical();l.setBackgroundColor(PAPER);
+                  setContentView(l);
+                  if(Build.VERSION.SDK_INT>=30){
+                      l.setOnApplyWindowInsetsListener((v,insets)->{
+                          android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                          v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
+                      });l.requestApplyInsets();
+                  }else l.setFitsSystemWindows(true);
+                  return l;
+              }
+              private LinearLayout heading(String sub){
+                  LinearLayout h=vertical();h.setPadding(dp(20),dp(15),dp(20),dp(14));h.setBackgroundColor(NAVY);
+                  h.addView(label("LEVO  /  COMNET",22,Color.WHITE,true));h.addView(label(sub,13,0xffbce6dc,false));return h;
+              }
+              @Override public void onCreate(Bundle state){super.onCreate(state);showLogin("");}
+              @Override public void onResume(){super.onResume();active=true;handler.removeCallbacks(tick);handler.post(tick);}
+              @Override public void onPause(){active=false;handler.removeCallbacks(tick);super.onPause();}
+              @Override public void onDestroy(){destroyed=true;generation++;handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
+              private void showLogin(String note){
+                  generation++;token=null;busy=false;pending.clear();history=new JSONArray();peer="*";peers.clear();
+                  root=page();root.addView(heading("Kurumsal mesajlaşma • V1 pilot"));
+                  ScrollView loginScroll=new ScrollView(this);root.addView(loginScroll,new LinearLayout.LayoutParams(-1,0,1));
+                  LinearLayout card=vertical();card.setPadding(dp(24),dp(28),dp(24),dp(24));loginScroll.addView(card);
+                  card.addView(label("Oturum aç",28,INK,true));
+                  TextView info=label("Yöneticinizden aldığınız HTTPS adresini ve kullanıcı hesabınızı girin.",15,MUTED,false);info.setPadding(0,dp(12),0,dp(18));card.addView(info);
+                  EditText url=input("https://mesaj.kurum.example",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+                  EditText user=input("Kullanıcı adı",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                  EditText pass=input("Parola",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  url.setText(getPreferences(MODE_PRIVATE).getString("server",""));user.setText(getPreferences(MODE_PRIVATE).getString("username",""));
+                  card.addView(url);card.addView(user);card.addView(pass);
+                  Button enter=button("Bağlan");card.addView(enter);
+                  TextView msg=label(note,14,TEAL,false);card.addView(msg);
+                  TextView warning=label("Pilot sürüm: HTTPS kullanır; uçtan uca şifreleme içermez. Hassas bilgi göndermeyin.",13,MUTED,false);warning.setPadding(0,dp(18),0,0);card.addView(warning);
+                  enter.setOnClickListener(v->{
+                      final String endpoint,name=user.getText().toString().trim(),secret=pass.getText().toString();
+                      try{endpoint=Api.origin(url.getText().toString());}catch(Exception e){msg.setText("Yalnızca geçerli HTTPS sunucu adresi kabul edilir.");return;}
+                      if(name.isEmpty()||secret.isEmpty()){msg.setText("Kullanıcı adı ve parola gerekli.");return;}
+                      final int current=generation;enter.setEnabled(false);msg.setText("Bağlanılıyor…");
+                      pass.setText("");
+                      io.execute(()->{
+                          try{
+                              JSONObject response=Api.request(endpoint,"/api/login",null,new JSONObject().put("username",name).put("password",secret));
+                              String access=response.getString("token"), account=response.getString("username");
+                              handler.post(()->{if(destroyed||generation!=current)return;server=endpoint;username=account;token=access;
+                                  getPreferences(MODE_PRIVATE).edit().putString("server",endpoint).putString("username",account).apply();showChat();refresh();});
+                          }catch(Exception e){handler.post(()->{if(destroyed||generation!=current)return;enter.setEnabled(true);
+                              msg.setText(e instanceof Api.Failure&&((Api.Failure)e).code==401?"Kullanıcı adı veya parola yanlış.":e instanceof Api.Failure&&((Api.Failure)e).code==429?"Çok fazla deneme. Daha sonra tekrar deneyin.":"Bağlantı kurulamadı. HTTPS sertifikasını ve adresi kontrol edin.");});}
+                      });
+                  });
+              }
+              private void showChat(){
+                  root=page();
+                  root.addView(heading(username+"  •  Mesajlaşma"));
+                  LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(12),dp(4),dp(12),dp(4));
+                  status=label("Bağlanıyor…",13,MUTED,false);bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+                  Button exit=button("Çıkış");bar.addView(exit);exit.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
+                      .setTitle("Oturumu kapat?").setMessage("Gönderilmemiş mesajlar silinecek.")
+                      .setNegativeButton("Vazgeç",null).setPositiveButton("Çıkış",(d,w)->logout()).show());
+                  root.addView(bar);
+                  recipient=new Spinner(this);root.addView(recipient,new LinearLayout.LayoutParams(-1,dp(48)));setPeers(new JSONArray());
+                  recipient.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                      public void onNothingSelected(android.widget.AdapterView<?> p){}
+                      public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){
+                          if(swapping||position>=peers.size())return;
+                          String selected=peers.get(position);if(!selected.equals(peer)){peer=selected;history=new JSONArray();render();refresh();}
+                      }
+                  });
+                  scroll=new ScrollView(this);scroll.setFillViewport(true);timeline=vertical();timeline.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(timeline);
+                  root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+                  LinearLayout footer=new LinearLayout(this);footer.setPadding(dp(10),dp(4),dp(10),dp(8));footer.setGravity(Gravity.CENTER_VERTICAL);
+                  compose=input("Mesaj yazın",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);compose.setSingleLine(false);compose.setMaxLines(4);
+                  compose.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+                  footer.addView(compose,new LinearLayout.LayoutParams(0,-2,1));Button send=button("Gönder");footer.addView(send);root.addView(footer);
+                  send.setOnClickListener(v->{String text=compose.getText().toString().trim();if(text.isEmpty())return;
+                      if(pending.size()>=50){status.setText("Bekleyen kutusu dolu.");return;}pending.add(new Pending(peer,text));compose.setText("");render();refresh();});
+                  render();
+              }
+              private void setPeers(JSONArray users){
+                  ArrayList<String> next=new ArrayList<>();next.add("*");
+                  for(int i=0;i<users.length();i++){String u=users.optString(i,"");if(!u.isEmpty()&&!u.equals(username)&&!next.contains(u))next.add(u);}
+                  if(next.equals(peers))return;
+                  if(!next.contains(peer)){peer="*";history=new JSONArray();}
+                  swapping=true;peers.clear();peers.addAll(next);
+                  ArrayList<String> names=new ArrayList<>();for(String p:peers)names.add(p.equals("*")?"Genel kurum grubu":p);
+                  ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
+                  adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);recipient.setAdapter(adapter);
+                  recipient.setSelection(Math.max(0,peers.indexOf(peer)));swapping=false;
+              }
+              private void bubble(String who,String body,String meta,boolean mine){
+                  LinearLayout line=new LinearLayout(this);line.setGravity(mine?Gravity.RIGHT:Gravity.LEFT);
+                  LinearLayout box=vertical();box.setPadding(dp(12),dp(8),dp(12),dp(8));box.setBackground(bg(mine?0xffd4efe7:Color.WHITE,14));
+                  box.addView(label(who,12,TEAL,true));TextView message=label(body,16,INK,false);message.setTextIsSelectable(true);box.addView(message);box.addView(label(meta,11,MUTED,false));
+                  LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(mine?dp(30):0,dp(5),mine?0:dp(30),dp(5));line.addView(box,bp);timeline.addView(line);
+              }
+              private void render(){
+                  if(timeline==null||token==null)return;timeline.removeAllViews();
+                  if(history.length()==0)timeline.addView(label("Bu sohbette henüz gösterilecek mesaj yok.",14,MUTED,false));
+                  SimpleDateFormat fmt=new SimpleDateFormat("dd.MM HH:mm",Locale.getDefault());
+                  for(int i=0;i<history.length();i++){JSONObject m=history.optJSONObject(i);if(m==null)continue;
+                      String from=m.optString("sender");bubble(from,m.optString("body"),fmt.format(new Date(m.optLong("created")*1000)),username.equals(from));}
+                  for(Pending p:pending)if(p.to.equals(peer))bubble(username,p.body,"Bekliyor • uygulama açıkken yeniden denenir",true);
+                  scroll.post(()->{if(scroll!=null)scroll.fullScroll(View.FOCUS_DOWN);});
+              }
+              private void refresh(){
+                  if(!active||busy||token==null||destroyed)return;
+                  busy=true;
+                  final int current=generation;final String auth=token,origin=server,target=peer;
+                  final ArrayList<Pending> batch=new ArrayList<>(pending);final ArrayList<String> acknowledged=new ArrayList<>();
+                  io.execute(()->{
+                      try{
+                          for(Pending p:batch){
+                              Api.request(origin,"/api/send",auth,new JSONObject().put("recipient",p.to).put("body",p.body).put("id",p.id));acknowledged.add(p.id);
+                          }
+                          JSONArray users=Api.request(origin,"/api/users",auth,null).getJSONArray("users");
+                          JSONArray messages=Api.request(origin,"/api/messages?peer="+URLEncoder.encode(target,"UTF-8"),auth,null).getJSONArray("messages");
+                          handler.post(()->{
+                              if(destroyed||current!=generation)return;busy=false;
+                              pending.removeIf(p->acknowledged.contains(p.id));setPeers(users);
+                              if(target.equals(peer)){boolean changed=!history.toString().equals(messages.toString())||!acknowledged.isEmpty();history=messages;if(changed)render();}
+                              else {render();handler.post(this::refresh);}
+                              status.setText("HTTPS • Bağlı"+(pending.isEmpty()?"":" • "+pending.size()+" bekliyor"));
+                          });
+                      }catch(Exception e){handler.post(()->{
+                          if(destroyed||current!=generation)return;busy=false;pending.removeIf(p->acknowledged.contains(p.id));
+                          if(e instanceof Api.Failure&&((Api.Failure)e).code==401){showLogin("Oturum sona erdi. Tekrar giriş yapın.");return;}
+                          if(e instanceof Api.Failure){int code=((Api.Failure)e).code;
+                              if((code==400||code==403||code==404||code==409)&&acknowledged.size()<batch.size()){
+                                  String rejected=batch.get(acknowledged.size()).id;
+                                  for(Pending p:pending)if(p.id.equals(rejected)){if(compose.getText().length()==0&&p.to.equals(peer))compose.setText(p.body);break;}
+                                  pending.removeIf(p->p.id.equals(rejected));status.setText("Mesaj reddedildi. Alıcıyı veya içeriği kontrol edin.");render();return;
+                              }}
+                          status.setText("Bağlantı kesildi • "+pending.size()+" bekliyor");render();
+                      });}
+                  });
+              }
+              private void logout(){
+                  final String auth=token,origin=server;showLogin("Oturum kapatıldı.");
+                  if(auth!=null)io.execute(()->{try{Api.request(origin,"/api/logout",auth,new JSONObject());}catch(Exception ignored){}});
+              }
+          }
+          LEVO_FILE_196
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_levo.xml <<'LEVO_FILE_398'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="#142737" android:pathData="M0,0H48V48H0Z"/>
+              <path android:fillColor="#58D9C4" android:pathData="M10,12H38V32H22L14,39V32H10Z"/>
+              <path android:fillColor="#142737" android:pathData="M16,19H32V22H16ZM16,25H29V28H16Z"/>
+          </vector>
+          LEVO_FILE_398
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/styles.xml <<'LEVO_FILE_407'
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#0B806F</item>
+                  <item name="android:statusBarColor">#142737</item>
+                  <item name="android:navigationBarColor">#142737</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowLightNavigationBar">false</item>
+              </style>
+          </resources>
+          LEVO_FILE_407
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/network_security_config.xml <<'LEVO_FILE_420'
+          <network-security-config>
+              <base-config cleartextTrafficPermitted="false">
+                  <trust-anchors><certificates src="system"/></trust-anchors>
+              </base-config>
+          </network-security-config>
+          LEVO_FILE_420
+          mkdir -p .
+          cat > build.gradle <<'LEVO_FILE_428'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          LEVO_FILE_428
+          mkdir -p .
+          cat > gradle.properties <<'LEVO_FILE_434'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          LEVO_FILE_434
+          mkdir -p server
+          cat > server/.dockerignore <<'LEVO_FILE_439'
+          .env
+          *.sqlite3*
+          __pycache__/
+          test_app.py
+          LEVO_FILE_439
+          mkdir -p server
+          cat > server/.env.example <<'LEVO_FILE_446'
+          # DNS points to server; valid public TLS certificate or approved enterprise certificate required.
+          COMNET_DOMAIN=mesaj.example.com
+          LEVO_FILE_446
+          mkdir -p server
+          cat > server/Caddyfile <<'LEVO_FILE_451'
+          {$COMNET_DOMAIN} {
+              request_body {
+                  max_size 16KB
+              }
+              reverse_proxy api:8000 {
+                  header_up X-Real-IP {remote_host}
+              }
+          }
+          LEVO_FILE_451
+          mkdir -p server
+          cat > server/Dockerfile <<'LEVO_FILE_462'
+          FROM python:3.12-slim
+          ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 COMNET_DB=/data/comnet.sqlite3
+          WORKDIR /app
+          RUN pip install --no-cache-dir gunicorn==23.0.0 && groupadd -r comnet && useradd --no-log-init -r -g comnet comnet && mkdir /data && chown comnet:comnet /data
+          COPY app.py /app/app.py
+          USER comnet
+          EXPOSE 8000
+          CMD ["sh","-c","python app.py init && exec gunicorn --workers 2 --threads 2 --bind 0.0.0.0:8000 --timeout 30 --error-logfile - app:application"]
+          LEVO_FILE_462
+          mkdir -p server
+          cat > server/app.py <<'LEVO_FILE_473'
+          """LEVO ComNet pilot: authenticated HTTPS-proxied messaging; no E2EE."""
+          import argparse
+          import getpass
+          import hashlib
+          import hmac
+          import json
+          import os
+          import re
+          import secrets
+          import sqlite3
+          import time
+          import uuid
+          from pathlib import Path
+          from contextlib import contextmanager
+          from urllib.parse import parse_qs
+          
+          DB = os.environ.get("COMNET_DB", "comnet.sqlite3")
+          ROUNDS = 600_000
+          USER_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{2,31}\Z")
+          SCHEMA = """
+          PRAGMA journal_mode=WAL;
+          CREATE TABLE IF NOT EXISTS users(
+           username TEXT PRIMARY KEY, salt BLOB NOT NULL, digest BLOB NOT NULL,
+           enabled INTEGER NOT NULL DEFAULT 1
+          );
+          CREATE TABLE IF NOT EXISTS sessions(
+           digest TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(username),
+           expires INTEGER NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+          CREATE TABLE IF NOT EXISTS messages(
+           seq INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,
+           sender TEXT NOT NULL REFERENCES users(username), recipient TEXT NOT NULL,
+           body TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(sender, client_id)
+          );
+          CREATE INDEX IF NOT EXISTS message_channels ON messages(recipient, sender, seq);
+          CREATE TABLE IF NOT EXISTS login_limits(
+           key TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL
+          );
+          """
+          @contextmanager
+          def db():
+              c = sqlite3.connect(DB, timeout=10)
+              c.row_factory = sqlite3.Row
+              c.execute("PRAGMA foreign_keys=ON")
+              try:
+                  with c:
+                      yield c
+              finally:
+                  c.close()
+          
+          def init():
+              Path(DB).parent.mkdir(parents=True, exist_ok=True)
+              with db() as c:
+                  c.executescript(SCHEMA)
+          
+          def password_hash(password, salt):
+              return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, ROUNDS)
+          
+          def create_user(name, password):
+              if not USER_RE.fullmatch(name) or not 12 <= len(password) <= 256:
+                  raise ValueError("Kullanıcı adı 3–32 küçük ASCII karakter; parola 12–256 karakter olmalı.")
+              salt = secrets.token_bytes(16)
+              with db() as c:
+                  c.execute("INSERT INTO users(username,salt,digest) VALUES(?,?,?)",
+                            (name, salt, password_hash(password,salt)))
+          
+          def disable_user(name):
+              with db() as c:
+                  c.execute("UPDATE users SET enabled=0 WHERE username=?", (name,))
+                  c.execute("DELETE FROM sessions WHERE username=?", (name,))
+          
+          class ApiError(Exception):
+              def __init__(self, status, message):
+                  self.status, self.message = status, message
+          
+          def payload(env):
+              try:
+                  if env.get("CONTENT_TYPE","").split(";")[0] != "application/json":
+                      raise ValueError()
+                  n = int(env.get("CONTENT_LENGTH") or "0")
+                  if not 0 < n <= 16384:
+                      raise ValueError()
+                  obj = json.loads(env["wsgi.input"].read(n))
+                  if not isinstance(obj, dict):
+                      raise ValueError()
+                  return obj
+              except (ValueError, UnicodeError, TypeError, RecursionError):
+                  raise ApiError(400, "invalid_json")
+          
+          def digest(token):
+              return hashlib.sha256(token.encode("ascii")).hexdigest()
+          
+          def auth(env):
+              header=env.get("HTTP_AUTHORIZATION","")
+              if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}",header):
+                  raise ApiError(401,"unauthorized")
+              key=digest(header[7:])
+              with db() as c:
+                  row=c.execute("""SELECT sessions.username FROM sessions JOIN users USING(username)
+                      WHERE sessions.digest=? AND expires>? AND enabled=1""",(key,int(time.time()))).fetchone()
+              if row is None:
+                  raise ApiError(401,"unauthorized")
+              return row["username"],key
+          
+          def throttle(name, env):
+              # Only the internal reverse proxy can reach this service in supplied Compose.
+              remote=(env.get("HTTP_X_REAL_IP") or env.get("REMOTE_ADDR") or "unknown")[:100]
+              now=int(time.time())
+              with db() as c:
+                  c.execute("BEGIN IMMEDIATE")
+                  c.execute("DELETE FROM login_limits WHERE started<?",(now-900,))
+                  for key, limit in (("u:"+name,8),("ip:"+remote,40),("global",160)):
+                      row=c.execute("SELECT attempts FROM login_limits WHERE key=?",(key,)).fetchone()
+                      if row and row["attempts"]>=limit:
+                          raise ApiError(429,"rate_limited")
+                      c.execute("""INSERT INTO login_limits(key,started,attempts) VALUES(?,?,1)
+                          ON CONFLICT(key) DO UPDATE SET attempts=attempts+1""",(key,now))
+          
+          def login(env):
+              obj=payload(env);name=obj.get("username");p=obj.get("password")
+              if not isinstance(name,str) or not USER_RE.fullmatch(name) or not isinstance(p,str) or not 1<=len(p)<=256:
+                  raise ApiError(401,"unauthorized")
+              throttle(name,env)
+              with db() as c:
+                  row=c.execute("SELECT * FROM users WHERE username=?",(name,)).fetchone()
+              salt=row["salt"] if row else b"\x00"*16
+              expected=row["digest"] if row else b"\x00"*32
+              check=password_hash(p,salt)
+              if not hmac.compare_digest(expected,check) or not row or not row["enabled"]:
+                  raise ApiError(401,"unauthorized")
+              token=secrets.token_urlsafe(32);now=int(time.time())
+              with db() as c:
+                  c.execute("DELETE FROM sessions WHERE expires<=?",(now,))
+                  # Recheck active state in the same transaction.
+                  if not c.execute("SELECT 1 FROM users WHERE username=? AND enabled=1",(name,)).fetchone():
+                      raise ApiError(401,"unauthorized")
+                  c.execute("INSERT INTO sessions VALUES(?,?,?)",(digest(token),name,now+12*3600))
+                  c.execute("DELETE FROM login_limits WHERE key=?",("u:"+name,))
+              return {"username":name,"token":token,"expires_in":43200}
+          
+          def peer_ok(c, recipient):
+              if recipient=="*":return True
+              return isinstance(recipient,str) and USER_RE.fullmatch(recipient) and c.execute(
+                  "SELECT 1 FROM users WHERE username=? AND enabled=1",(recipient,)).fetchone() is not None
+          
+          def route(env):
+              path=env.get("PATH_INFO","");method=env.get("REQUEST_METHOD","")
+              if path=="/health" and method=="GET":
+                  with db() as c:c.execute("SELECT 1").fetchone()
+                  return {"status":"ok"}
+              if path=="/api/login" and method=="POST":return login(env)
+              name,key=auth(env)
+              if path=="/api/logout" and method=="POST":
+                  with db() as c:c.execute("DELETE FROM sessions WHERE digest=?",(key,))
+                  return {"ok":True}
+              if path=="/api/users" and method=="GET":
+                  with db() as c:
+                      users=c.execute("SELECT username FROM users WHERE enabled=1 AND username<>? ORDER BY username LIMIT 500",(name,))
+                      return {"users":[u["username"] for u in users]}
+              if path=="/api/send" and method=="POST":
+                  obj=payload(env);to=obj.get("recipient");body=obj.get("body");ident=obj.get("id")
+                  if not isinstance(body,str) or not 0<len(body.strip())<=2000 or len(body)>2000:
+                      raise ApiError(400,"invalid_message")
+                  try:
+                      body.encode("utf-8")
+                  except UnicodeError:
+                      raise ApiError(400,"invalid_message")
+                  try:
+                      if not isinstance(ident,str) or str(uuid.UUID(ident))!=ident:raise ValueError()
+                  except (ValueError,AttributeError):
+                      raise ApiError(400,"invalid_id")
+                  with db() as c:
+                      c.execute("BEGIN IMMEDIATE")
+                      if not peer_ok(c,to) or to==name:raise ApiError(404,"invalid_recipient")
+                      existing=c.execute("SELECT recipient,body FROM messages WHERE sender=? AND client_id=?",(name,ident)).fetchone()
+                      if existing:
+                          if existing["recipient"]!=to or existing["body"]!=body:raise ApiError(409,"id_conflict")
+                          return {"ok":True,"duplicate":True}
+                      # Simple per-account rate ceiling; no external redistribution.
+                      recent=c.execute("SELECT count(*) FROM messages WHERE sender=? AND created>=?",(name,int(time.time())-60)).fetchone()[0]
+                      if recent>=60:raise ApiError(429,"rate_limited")
+                      c.execute("INSERT INTO messages(client_id,sender,recipient,body,created) VALUES(?,?,?,?,?)",
+                                (ident,name,to,body,int(time.time())))
+                  return {"ok":True}
+              if path=="/api/messages" and method=="GET":
+                  query=parse_qs(env.get("QUERY_STRING",""),max_num_fields=4)
+                  peer=query.get("peer",["*"])[0]
+                  with db() as c:
+                      if not peer_ok(c,peer) or peer==name:raise ApiError(404,"invalid_recipient")
+                      if peer=="*":
+                          rows=c.execute("SELECT sender,recipient,body,created FROM messages WHERE recipient='*' ORDER BY seq DESC LIMIT 100")
+                      else:
+                          rows=c.execute("""SELECT sender,recipient,body,created FROM messages
+                             WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)
+                             ORDER BY seq DESC LIMIT 100""",(name,peer,peer,name))
+                      return {"messages":[dict(r) for r in reversed(list(rows))]}
+              raise ApiError(404,"not_found")
+          
+          STATUSES={200:"OK",400:"Bad Request",401:"Unauthorized",404:"Not Found",409:"Conflict",429:"Too Many Requests",500:"Internal Server Error"}
+          def application(env,start_response):
+              try:
+                  result=route(env); status=200
+              except ApiError as e:
+                  status=e.status;result={"error":e.message}
+              except (ValueError,UnicodeError,TypeError):
+                  status=400;result={"error":"bad_request"}
+              except Exception:
+                  # Do not emit message bodies, credentials, tokens or exception details.
+                  status=500;result={"error":"internal_error"}
+              out=json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+              start_response(f"{status} {STATUSES[status]}",[
+                  ("Content-Type","application/json; charset=utf-8"),("Content-Length",str(len(out))),
+                  ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff")])
+              return [out]
+          
+          if __name__=="__main__":
+              parser=argparse.ArgumentParser()
+              parser.add_argument("action",choices=["init","adduser","disable"])
+              parser.add_argument("username",nargs="?")
+              args=parser.parse_args()
+              init()
+              if args.action=="adduser":
+                  if not args.username:parser.error("username required")
+                  p=getpass.getpass("Parola: ")
+                  if p!=getpass.getpass("Parolayı doğrulayın: "):raise SystemExit("Parolalar farklı.")
+                  create_user(args.username,p);print("Hesap oluşturuldu.")
+              elif args.action=="disable":
+                  if not args.username:parser.error("username required")
+                  disable_user(args.username);print("Hesap devre dışı.")
+          LEVO_FILE_473
+          mkdir -p server
+          cat > server/compose.yml <<'LEVO_FILE_706'
+          services:
+            api:
+              build: .
+              restart: unless-stopped
+              volumes:
+                - comnet-data:/data
+              networks: [internal]
+              security_opt: [no-new-privileges:true]
+              healthcheck:
+                test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3).read()"]
+                interval: 15s
+                timeout: 5s
+                retries: 4
+                start_period: 15s
+            proxy:
+              image: caddy:2.10
+              restart: unless-stopped
+              environment:
+                COMNET_DOMAIN: ${COMNET_DOMAIN:?Set COMNET_DOMAIN in .env}
+              ports:
+                - "80:80"
+                - "443:443"
+              volumes:
+                - ./Caddyfile:/etc/caddy/Caddyfile:ro
+                - caddy-data:/data
+                - caddy-config:/config
+              networks: [internal, external]
+              depends_on:
+                api:
+                  condition: service_healthy
+          networks:
+            internal:
+              internal: true
+            external: {}
+          volumes:
+            comnet-data: {}
+            caddy-data: {}
+            caddy-config: {}
+          LEVO_FILE_706
+          mkdir -p server
+          cat > server/test_app.py <<'LEVO_FILE_747'
+          import io,json,tempfile,unittest,uuid
+          from pathlib import Path
+          import app
+          
+          class Tests(unittest.TestCase):
+              @classmethod
+              def setUpClass(cls):
+                  cls.temp=tempfile.TemporaryDirectory()
+                  app.DB=str(Path(cls.temp.name)/"test.sqlite3")
+                  app.init()
+                  for name in ("alice","bob","carol"):
+                      app.create_user(name,"DemoPassword-1234")
+              @classmethod
+              def tearDownClass(cls):cls.temp.cleanup()
+              def call(self,path,body=None,token=None,query=""):
+                  data=json.dumps(body).encode() if body is not None else b""
+                  env={"PATH_INFO":path,"REQUEST_METHOD":"POST" if body is not None else "GET",
+                       "QUERY_STRING":query,"CONTENT_LENGTH":str(len(data)),"CONTENT_TYPE":"application/json",
+                       "wsgi.input":io.BytesIO(data),"REMOTE_ADDR":"127.0.0.1"}
+                  if token:env["HTTP_AUTHORIZATION"]="Bearer "+token
+                  result=[]
+                  response=app.application(env,lambda status,headers:result.append(int(status.split()[0])))
+                  return result[0],json.loads(b"".join(response))
+              def auth(self,name="alice"):
+                  code,res=self.call("/api/login",{"username":name,"password":"DemoPassword-1234"})
+                  self.assertEqual(code,200);return res["token"]
+              def send(self,token,to,body="Merhaba",mid=None):
+                  return self.call("/api/send",{"id":mid or str(uuid.uuid4()),"recipient":to,"body":body},token)
+              def messages(self,token,peer="*"):return self.call("/api/messages",token=token,query="peer="+peer)
+              def test_01_health(self):self.assertEqual(self.call("/health")[0],200)
+              def test_02_invalid_password(self):self.assertEqual(self.call("/api/login",{"username":"alice","password":"wrong"})[0],401)
+              def test_03_unauthenticated(self):self.assertEqual(self.call("/api/users")[0],401)
+              def test_04_direct_persist_and_isolation(self):
+                  a=self.auth();b=self.auth("bob");c=self.auth("carol")
+                  marker="direct-"+str(uuid.uuid4())
+                  self.assertEqual(self.send(a,"bob",marker)[0],200)
+                  self.assertIn(marker,[m["body"] for m in self.messages(b,"alice")[1]["messages"]])
+                  self.assertNotIn(marker,[m["body"] for m in self.messages(c,"alice")[1]["messages"]])
+                  self.assertNotIn(marker,[m["body"] for m in self.messages(c)[1]["messages"]])
+              def test_05_group(self):
+                  a=self.auth();b=self.auth("bob");marker="group-"+str(uuid.uuid4())
+                  self.assertEqual(self.send(a,"*",marker)[0],200)
+                  self.assertIn(marker,[m["body"] for m in self.messages(b)[1]["messages"]])
+              def test_06_idempotence(self):
+                  a=self.auth();mid=str(uuid.uuid4());marker="retry-"+mid
+                  self.assertEqual(self.send(a,"bob",marker,mid)[0],200)
+                  code,res=self.send(a,"bob",marker,mid);self.assertEqual(code,200);self.assertTrue(res["duplicate"])
+                  self.assertEqual(sum(m["body"]==marker for m in self.messages(a,"bob")[1]["messages"]),1)
+                  self.assertEqual(self.send(a,"bob","Farklı",mid)[0],409)
+              def test_07_validation(self):
+                  a=self.auth();self.assertEqual(self.send(a,"absent")[0],404)
+                  self.assertEqual(self.send(a,"bob","x"*2001)[0],400)
+                  self.assertEqual(self.send(a,"bob","x","invalid")[0],400)
+              def test_08_logout(self):
+                  a=self.auth();self.assertEqual(self.call("/api/logout",{},a)[0],200)
+                  self.assertEqual(self.call("/api/users",token=a)[0],401)
+              def test_09_disable(self):
+                  app.create_user("disabled","DemoPassword-1234")
+                  token=self.auth("disabled");app.disable_user("disabled")
+                  self.assertEqual(self.call("/api/users",token=token)[0],401)
+                  self.assertEqual(self.call("/api/login",{"username":"disabled","password":"DemoPassword-1234"})[0],401)
+              def test_10_password_and_token_storage(self):
+                  token=self.auth()
+                  with app.db() as c:
+                      row=c.execute("SELECT salt,digest FROM users WHERE username='alice'").fetchone()
+                      self.assertEqual(len(row["salt"]),16);self.assertEqual(len(row["digest"]),32)
+                      self.assertNotEqual(row["digest"],b"DemoPassword-1234")
+                      self.assertIsNone(c.execute("SELECT 1 FROM sessions WHERE digest=?",(token,)).fetchone())
+              def test_11_login_limit(self):
+                  for i in range(8):
+                      self.assertEqual(self.call("/api/login",{"username":"unknown","password":"invalid"})[0],401)
+                  self.assertEqual(self.call("/api/login",{"username":"unknown","password":"invalid"})[0],429)
+          if __name__=="__main__":unittest.main(verbosity=2)
+          LEVO_FILE_747
+          mkdir -p .
+          cat > settings.gradle <<'LEVO_FILE_823'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'LevoComnet'
+          include ':app'
+          LEVO_FILE_823
+      - name: Sunucu testleri ve Docker yapilandirmasi
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/levo-comnet/server"
+          python3 -m unittest -v test_app.py
+          COMNET_DOMAIN=example.com docker compose config -q
+          mkdir -p "$RUNNER_TEMP/levo-server"
+          cp app.py test_app.py Dockerfile compose.yml Caddyfile .env.example .dockerignore "$RUNNER_TEMP/levo-server/"
+          cp ../README.md "$RUNNER_TEMP/levo-server/README.md"
+      - name: Sunucu paketini sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: LEVO-ComNet-V1-SERVER
+          path: ${{ runner.temp }}/levo-server/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Android lint ve release APK derleme
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/levo-comnet"
+          gradle --no-daemon lintRelease assembleRelease
+      - name: APK imzala ve dogrula
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.COMNET_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.COMNET_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.COMNET_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.COMNET_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/comnet-signing.p12"
+          ALIGNED="$RUNNER_TEMP/comnet-aligned.apk"
+          trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
+          if [[ -n "$KEYSTORE_B64" || -n "$STORE_PASSWORD" || -n "$KEY_ALIAS" || -n "$KEY_PASSWORD" ]]; then
+            if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+              echo "::error::Kalici imza icin dort secret birlikte gerekli."
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          else
+            export STORE_PASSWORD="$(openssl rand -hex 24)"
+            export KEY_PASSWORD="$STORE_PASSWORD"
+            export KEY_ALIAS=levo-pilot
+            keytool -genkeypair -keystore "$KEYSTORE" -storetype PKCS12 -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=LEVO ComNet Pilot" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -noprompt
+            echo "::warning::Bu pilot icin gecici imza kullaniliyor; sonraki APK guncellemesi icin kalici anahtar gerekli."
+          fi
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          src="$RUNNER_TEMP/levo-comnet/app/build/outputs/apk/release/app-release-unsigned.apk"
+          dest="$RUNNER_TEMP/levo-apk"
+          mkdir -p "$dest"
+          "$tools/zipalign" -f -p 4 "$src" "$ALIGNED"
+          "$tools/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$dest/LEVO-ComNet-V1-release-signed.apk" "$ALIGNED"
+          "$tools/zipalign" -c -p 4 "$dest/LEVO-ComNet-V1-release-signed.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$dest/LEVO-ComNet-V1-release-signed.apk"
+          cd "$dest"
+          sha256sum LEVO-ComNet-V1-release-signed.apk > SHA256SUMS.txt
+      - name: APK indirilebilir ciktisi
+        uses: actions/upload-artifact@v4
+        with:
+          name: LEVO-ComNet-V1-APK
+          path: ${{ runner.temp }}/levo-apk/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Lint raporlari
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LEVO-ComNet-V1-LINT
+          path: ${{ runner.temp }}/levo-comnet/app/build/reports/lint-results-release.*
+          if-no-files-found: ignore
+          retention-days: 14
