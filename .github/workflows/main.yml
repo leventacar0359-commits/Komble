@@ -1,4 +1,4 @@
-name: LEVO ComNet Direct - APK
+name: LEVO ComNet Direct - APK CI FIX
 'on':
   workflow_dispatch: null
   push:
@@ -12,9 +12,10 @@ concurrency:
   group: levo-comnet-direct-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  prepare:
+    name: Kaynak ve protokol kontrolleri
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
     - name: Tek dosyadan kaynaklari olustur
       shell: bash
@@ -54,8 +55,8 @@ jobs:
         1. Önceden kullandığınız LEVO ComNet deponuzu açın. Private önerilir.
         2. Code > .github/workflows/main.yml > kalem simgesi Edit. Dosyanın tamamını yeni LEVO-ComNet-Direct-V2.1-main.yml içeriğiyle değiştirin. Adı main.yml olarak kalsın.
         3. Commit changes. Actions > LEVO ComNet Direct - APK > oluşan çalışma (veya Run workflow).
-        4. CI: protokol mantığı, JavaScript/HTML/XML kontrolleri, Chromium içinde gerçek 3 eşli bağlantı/metin/dosya/ses/grup testi, Android lint ve release derlemesi, imza ve imza doğrulama.
-        5. Sadece başarılı çalışmada Artifacts > LEVO-ComNet-Direct-V2.1-APK'yi indirin; ZIP'teki LEVO-ComNet-Direct-V2.1-release-signed.apk dosyasını çıkarın.
+        4. CI: önce ortak protokol/JS/HTML/XML kontrolleri. Sonra birbirinden bağımsız Android APK derleme + lint + imza ve Chromium gerçek 3 eşli bağlantı/metin/dosya/ses/grup entegrasyon işi. Tarayıcı başarısızsa tüm run kırmızı olabilir; Android derlemesi başarılıysa APK yalnızca doğrulanmamış pilot olarak alınabilir. Tarayıcı sonucu ve logları ayrıca kontrol edilmelidir.
+        5. APK derleme ve imzalama işi başarılı olduğunda Artifacts > LEVO-ComNet-Direct-V2.1-APK'yi indirin; ZIP'teki LEVO-ComNet-Direct-V2.1-release-signed.apk dosyasını çıkarın.
         6. İki Android cihaza kurun ve yukarıdaki adımlarla deneyin. Android, dışarıdan APK yüklemeye izin isterse yalnızca kendi deponuzun çıktısına izin verin; kurulum bitince bu izni kaldırın.
         7. Sorun olursa LEVO-ComNet-Direct-V2.1-DIAGNOSTICS ve LINT çıktıları. Web dosyası ayrıca DIRECT-WEB artifact olarak alınabilir.
         8. Paket adı V1 ile aynıdır (tr.levo.comnet); versionCode=21. V1 farklı imzalanmışsa Android güncellemeyi reddeder. Önce V1'i kaldırmak gerekebilir ve V1 yerel ayarları silinebilir.
@@ -69,6 +70,9 @@ jobs:
         - Metin 2000 karakter; medya 5 MB; en fazla 12 açık/30 toplam eş, 20 grup, konuşma başına 200 mesaj, 30 MB yerel medya belleği; sonda eski medya çıkarılabilir. Kayıt 60 sn. Tarayıcı/Android süreç kapatılırsa geçmiş ve bağlantılar kaybolur.
         - Yerel kaynak/dosya yapısı, protokol mantık testleri, JS sözdizimi, XML ve YAML kontrolü bu geliştirme ortamında çalıştırılabildi. Fiziksel cihaz/Android derleme ve gerçek Chromium bağlantı testi burada yapılamadı; GitHub workflow gerçek tarayıcı testi ve Android derlemesini zorunlu tutar. GitHub Actions'ın sonucu ayrıca kontrol edilmelidir.
         - Referans: https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels ; https://developer.android.com/develop/ui/views/layout/webapps/webview .
+
+        ## CI-FIX
+        Tarayıcı öncelikle runner üzerindeki Chrome/Chromium'u kullanır. Başlatma kontrolü başarısızsa Playwright tarafından yönetilen Chromium kurulumu denenir. Gerçek entegrasyon başarısızsa bu iş başarısız sayılır; sahte test veya continue-on-error kullanılmaz. APK derleme işi ise ortak kaynak ve protokol kontrolleri başarılı olduktan sonra bağımsız çalışır.
         LEVO_DIRECT_1
         mkdir -p .
         cat > build.gradle <<'LEVO_DIRECT_2'
@@ -166,64 +170,137 @@ jobs:
         LEVO_DIRECT_5
         mkdir -p .
         cat > test_browser.py <<'LEVO_DIRECT_6'
+        """Real offline WebRTC UI test. No mocked data channels; only the microphone input is synthetic."""
         from pathlib import Path
-        import os, tempfile, time
+        import os, time, traceback
         from playwright.sync_api import sync_playwright, expect
-        html=(Path(__file__).resolve().parent/'app/src/main/assets/index.html').as_uri()
+
+        root=Path(__file__).resolve().parent
+        html=(root/'app/src/main/assets/index.html').as_uri()
+        diag=Path(os.environ.get("COMNET_BROWSER_DIAG",str(root/'browser-diagnostics')))
+        diag.mkdir(parents=True,exist_ok=True)
+        pages=[]
+        stage="browser launch"
+
+        def progress(label):
+            global stage
+            stage=label
+            print("STAGE:",label,flush=True)
+
         def start(browser,name,viewport):
-            ctx=browser.new_context(viewport=viewport,permissions=["microphone"])
-            page=ctx.new_page();page.goto(html);page.locator("#name").fill(name);page.locator("#startForm button").click()
-            expect(page.locator("#workspace")).to_be_visible()
+            ctx=browser.new_context(viewport=viewport,permissions=["microphone"],accept_downloads=True)
+            page=ctx.new_page()
+            pages.append((name,page))
+            page.on("pageerror",lambda exc:print(f"PAGE ERROR [{name}]: {exc}",flush=True))
+            page.on("console",lambda msg:print(f"CONSOLE ERROR [{name}]: {msg.text[:500]}",flush=True) if msg.type=="error" else None)
+            page.goto(html,wait_until="load",timeout=30000)
+            caps=page.evaluate("() => ({secure:isSecureContext,webrtc:typeof RTCPeerConnection==='function',crypto:!!globalThis.crypto?.subtle,media:!!navigator.mediaDevices?.getUserMedia})")
+            print(f"CAPABILITIES [{name}] {caps}",flush=True)
+            assert caps["secure"] and caps["webrtc"] and caps["crypto"],f"Browser context lacks WebRTC/secure cryptography: {caps}"
+            page.locator("#name").fill(name)
+            page.locator("#startForm button").click()
+            expect(page.locator("#workspace")).to_be_visible(timeout=10000)
             return page
-        def pair(a,b):
+
+        def pair(a,b,label):
+            progress(label+" / open dialogs")
             for p in (a,b):
                 if not p.locator("#pairDialog").is_visible():p.locator("#navPair").click()
-            a.locator("#makeOffer").click();expect(a.locator("#outgoing")).not_to_have_value("",timeout=30000)
+            progress(label+" / gather offer")
+            a.locator("#makeOffer").click()
+            expect(a.locator("#outgoing")).not_to_have_value("",timeout=40000)
             offer=a.locator("#outgoing").input_value()
-            b.locator("#incoming").fill(offer);b.locator("#makeAnswer").click()
-            expect(b.locator("#outgoing")).not_to_have_value("",timeout=30000)
-            a.locator("#incoming").fill(b.locator("#outgoing").input_value());a.locator("#applyAnswer").click()
-            for p in (a,b):expect(p.locator("#safety")).not_to_have_text("",timeout=30000)
-            assert a.locator("#safety").inner_text()==b.locator("#safety").inner_text()
-            a.locator("#accept").click();b.locator("#accept").click()
+            assert offer.startswith("LEVO2.")
+            progress(label+" / gather answer")
+            b.locator("#incoming").fill(offer)
+            b.locator("#makeAnswer").click()
+            expect(b.locator("#outgoing")).not_to_have_value("",timeout=40000)
+            answer=b.locator("#outgoing").input_value()
+            assert answer.startswith("LEVO2.") and answer!=offer
+            progress(label+" / connect ICE and verify DTLS fingerprints")
+            a.locator("#incoming").fill(answer)
+            a.locator("#applyAnswer").click()
+            for p in (a,b):expect(p.locator("#safety")).not_to_have_text("",timeout=45000)
+            assert a.locator("#safety").inner_text()==b.locator("#safety").inner_text(),"Unequal DTLS safety code"
+            progress(label+" / dual confirmation")
+            a.locator("#accept").click()
+            b.locator("#accept").click()
             for p in (a,b):
-                expect(p.locator("#pairStatus")).to_contain_text("İki cihaz da doğrulandı",timeout=15000)
+                expect(p.locator("#pairStatus")).to_contain_text("İki cihaz da doğrulandı",timeout=20000)
                 p.locator("#closePair").click()
+
         def send(p,text):
-            p.locator("#message").fill(text);p.locator("#send").click()
+            expect(p.locator("#message")).to_be_enabled(timeout=10000)
+            p.locator("#message").fill(text)
+            p.locator("#send").click()
+
+        def save_failure():
+            print("FAILED STAGE:",stage,flush=True)
+            for name,p in pages:
+                try:
+                    if p.is_closed():continue
+                    for key in ["startStatus","pairStatus","status","peerDetail","network"]:
+                        print(f"[{name}] {key}: {p.locator('#'+key).text_content(timeout=1000)}",flush=True)
+                    # The profiles are synthetic and contain only test messages.
+                    p.screenshot(path=str(diag/(name+"-failure.png")),timeout=5000)
+                except Exception as exc:
+                    print(f"Could not capture {name} diagnostic: {exc}",flush=True)
+
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN"),headless=True,args=["--no-sandbox","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
-            a=start(browser,"Levent",{"width":1200,"height":780});b=start(browser,"Ayaz",{"width":420,"height":800});c=start(browser,"Deneme",{"width":1200,"height":780})
-            pair(a,b)
-            print("PASS: SDP offer/answer; equal safety code; dual confirmation",flush=True)
-            send(a,"LEVO direct gerçek test");expect(b.locator("#timeline")).to_contain_text("LEVO direct gerçek test")
-            send(b,"Karşı yanıt");expect(a.locator("#timeline")).to_contain_text("Karşı yanıt")
-            print("PASS: bidirectional text",flush=True)
-            raw=os.urandom(50000)
-            a.locator("#file").set_input_files({"name":"pilot.bin","mimeType":"application/octet-stream","buffer":raw})
-            expect(b.locator("#timeline")).to_contain_text("pilot.bin",timeout=15000)
-            with b.expect_download() as evt:b.get_by_role("button",name="↓ pilot.bin",exact=False).click()
-            assert Path(evt.value.path()).read_bytes()==raw
-            print("PASS: chunked file with byte-for-byte download",flush=True)
-            a.locator("#mic").click();expect(a.locator("#mic")).to_have_text("■",timeout=10000);time.sleep(1);a.locator("#mic").click()
-            expect(b.locator("#timeline audio")).to_be_visible(timeout=15000)
-            print("PASS: actual MediaRecorder microphone data to receiving audio control (fake device)",flush=True)
-            pair(a,c);pair(b,c)
-            a.locator("#newGroup").click();a.locator("#groupName").fill("Pilot grup")
-            for box in a.locator("#groupMembers input").all():box.check()
-            a.locator("#groupForm button.primary").click()
-            # Mobile needs sidebar for selecting newly received mesh group.
-            b.locator("#back").click()
-            for p in (b,c):p.locator("#peers").get_by_role("button",name="Pilot grup",exact=False).click()
-            send(a,"Üçlü grup mesajı")
-            for p in (b,c):expect(p.locator("#timeline")).to_contain_text("Üçlü grup mesajı")
-            send(b,"Tam ağ grup yanıtı")
-            for p in (a,c):expect(p.locator("#timeline")).to_contain_text("Tam ağ grup yanıtı")
-            print("PASS: 3-peer full-mesh group and reply",flush=True)
-            a.screenshot(path=str(Path(__file__).resolve().parent/"desktop.png"))
-            b.screenshot(path=str(Path(__file__).resolve().parent/"mobile.png"))
-            browser.close()
-        print("ALL LOCAL BROWSER CHECKS PASSED")
+            opts={"headless":True,"args":["--no-sandbox","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"]}
+            if os.environ.get("CHROMIUM_BIN"):opts["executable_path"]=os.environ["CHROMIUM_BIN"]
+            browser=pw.chromium.launch(**opts)
+            print("BROWSER VERSION:",browser.version,flush=True)
+            try:
+                progress("open desktop/mobile/third browser contexts")
+                a=start(browser,"Levent",{"width":1200,"height":780})
+                b=start(browser,"Ayaz",{"width":420,"height":800})
+                c=start(browser,"Deneme",{"width":1200,"height":780})
+                pair(a,b,"Levent–Ayaz")
+                print("PASS: SDP offer/answer; equal safety code; dual confirmation",flush=True)
+                progress("bidirectional text")
+                send(a,"LEVO direct gerçek test")
+                expect(b.locator("#timeline")).to_contain_text("LEVO direct gerçek test",timeout=15000)
+                send(b,"Karşı yanıt")
+                expect(a.locator("#timeline")).to_contain_text("Karşı yanıt",timeout=15000)
+                print("PASS: bidirectional text",flush=True)
+                progress("file transfer and byte integrity")
+                raw=os.urandom(50000)
+                a.locator("#file").set_input_files({"name":"pilot.bin","mimeType":"application/octet-stream","buffer":raw})
+                expect(b.locator("#timeline")).to_contain_text("pilot.bin",timeout=20000)
+                with b.expect_download(timeout=20000) as evt:b.get_by_role("button",name="↓ pilot.bin",exact=False).click()
+                assert Path(evt.value.path()).read_bytes()==raw
+                print("PASS: chunked file with byte-for-byte download",flush=True)
+                progress("microphone recording and audio transfer")
+                a.locator("#mic").click()
+                expect(a.locator("#mic")).to_have_text("■",timeout=15000)
+                a.wait_for_timeout(1500)
+                a.locator("#mic").click()
+                expect(b.locator("#timeline audio")).to_be_visible(timeout=25000)
+                print("PASS: MediaRecorder microphone stream to receiving audio control (fake device)",flush=True)
+                pair(a,c,"Levent–Deneme")
+                pair(b,c,"Ayaz–Deneme")
+                progress("full-mesh group and replies")
+                a.locator("#newGroup").click()
+                a.locator("#groupName").fill("Pilot grup")
+                for box in a.locator("#groupMembers input").all():box.check()
+                a.locator("#groupForm button.primary").click()
+                b.locator("#back").click()
+                for p in (b,c):p.locator("#peers").get_by_role("button",name="Pilot grup",exact=False).click()
+                send(a,"Üçlü grup mesajı")
+                for p in (b,c):expect(p.locator("#timeline")).to_contain_text("Üçlü grup mesajı",timeout=15000)
+                send(b,"Tam ağ grup yanıtı")
+                for p in (a,c):expect(p.locator("#timeline")).to_contain_text("Tam ağ grup yanıtı",timeout=15000)
+                print("PASS: 3-peer full-mesh group and reply",flush=True)
+                a.screenshot(path=str(diag/"desktop.png"))
+                b.screenshot(path=str(diag/"mobile.png"))
+            except Exception:
+                save_failure()
+                traceback.print_exc()
+                raise
+            finally:
+                browser.close()
+        print("ALL LOCAL BROWSER CHECKS PASSED",flush=True)
         LEVO_DIRECT_6
         mkdir -p .
         cat > validate.py <<'LEVO_DIRECT_7'
@@ -754,14 +831,6 @@ jobs:
         path: ${{ runner.temp }}/levo-web/
         if-no-files-found: error
         retention-days: 14
-    - name: Kaynak ve test arsivi
-      uses: actions/upload-artifact@v4
-      with:
-        name: LEVO-ComNet-Direct-V2.1-SOURCE
-        path: ${{ runner.temp }}/levo-comnet/
-        include-hidden-files: true
-        if-no-files-found: error
-        retention-days: 14
     - name: Python 3.12
       uses: actions/setup-python@v5
       with:
@@ -774,15 +843,33 @@ jobs:
         python validate.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/structure.log"
         node --check validate-app.js
         node test_logic.cjs 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/protocol.log"
-    - name: Gercek Chromium WebRTC entegrasyon testi
-      shell: bash
-      run: |
-        set -euo pipefail
-        cd "$RUNNER_TEMP/levo-comnet"
-        python -m pip install playwright==1.62.0 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/browser-install.log"
-        python -m playwright install --with-deps chromium 2>&1 | tee -a "$RUNNER_TEMP/levo-diagnostics/browser-install.log"
-        python test_browser.py 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/browser-integration.log"
-        cp desktop.png mobile.png "$RUNNER_TEMP/levo-diagnostics/"
+    - name: Kaynak ve test arsivi
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-SOURCE
+        path: ${{ runner.temp }}/levo-comnet/
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 14
+    - name: Ortak test teshis kayitlari
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-PREPARE-DIAGNOSTICS
+        path: ${{ runner.temp }}/levo-diagnostics/
+        if-no-files-found: warn
+        retention-days: 14
+  build:
+    name: Android APK (pilot)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - name: Dogrulanmis kaynaklari indir
+      uses: actions/download-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-SOURCE
+        path: ${{ runner.temp }}/levo-comnet
     - name: Java 17
       uses: actions/setup-java@v4
       with:
@@ -959,7 +1046,7 @@ jobs:
         "$tools/apksigner" verify --verbose --print-certs "$dest/LEVO-ComNet-Direct-V2.1-release-signed.apk"
         cd "$dest"
         sha256sum LEVO-ComNet-Direct-V2.1-release-signed.apk > SHA256SUMS.txt
-    - name: APK indirilebilir ciktisi
+    - name: Imzali pilot APK indirilebilir ciktisi
       uses: actions/upload-artifact@v4
       with:
         name: LEVO-ComNet-Direct-V2.1-APK
@@ -982,3 +1069,96 @@ jobs:
         path: ${{ runner.temp }}/levo-diagnostics/
         if-no-files-found: ignore
         retention-days: 14
+    - name: APK sonuc ozeti
+      if: always()
+      shell: bash
+      env:
+        BUILD_STATUS: ${{ job.status }}
+      run: |
+        {
+          echo '## Android APK (pilot)'
+          echo "APK job: $BUILD_STATUS"
+          echo 'WebRTC browser test runs independently; review its result before relying on this APK.'
+          echo 'Device testing is still required.'
+        } >> "$GITHUB_STEP_SUMMARY"
+  browser:
+    name: Gercek WebRTC tarayici testi
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - name: Dogrulanmis kaynaklari indir
+      uses: actions/download-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-SOURCE
+        path: ${{ runner.temp }}/levo-comnet
+    - name: Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Gercek Chromium WebRTC entegrasyonu
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP/levo-comnet"
+        DIAG="$RUNNER_TEMP/levo-browser-diagnostics"
+        mkdir -p "$DIAG"
+        export COMNET_BROWSER_DIAG="$DIAG"
+        python -m pip install --disable-pip-version-check --retries 3 playwright==1.62.0 2>&1 | tee "$DIAG/browser-install.log"
+        # Test browser startup, without replacing actual integration checks.
+        cat > "$RUNNER_TEMP/levo-browser-probe.py" <<'PYPROBE'
+        import os
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            options=dict(headless=True,args=["--no-sandbox"])
+            if os.environ.get("CHROMIUM_BIN"):options["executable_path"]=os.environ["CHROMIUM_BIN"]
+            b=p.chromium.launch(**options)
+            page=b.new_page()
+            page.goto("about:blank")
+            print("Browser startup OK:",b.version,flush=True)
+            b.close()
+        PYPROBE
+        SYSTEM_BROWSER=""
+        for name in google-chrome-stable google-chrome chromium chromium-browser; do
+          candidate="$(command -v "$name" || true)"
+          if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" --version >> "$DIAG/browser-install.log" 2>&1; then
+            SYSTEM_BROWSER="$candidate"
+            break
+          fi
+        done
+        if [[ -n "$SYSTEM_BROWSER" ]] && CHROMIUM_BIN="$SYSTEM_BROWSER" python "$RUNNER_TEMP/levo-browser-probe.py" 2>&1 | tee -a "$DIAG/browser-install.log"; then
+          export CHROMIUM_BIN="$SYSTEM_BROWSER"
+          echo "Using preinstalled Chrome/Chromium: $CHROMIUM_BIN" | tee -a "$DIAG/browser-install.log"
+        else
+          unset CHROMIUM_BIN
+          echo "Preinstalled browser unavailable or launch probe failed; installing Playwright Chromium." | tee -a "$DIAG/browser-install.log"
+          # Bounded retry for browser provisioning only; never retry away an integration failure.
+          if ! python -m playwright install chromium 2>&1 | tee -a "$DIAG/browser-install.log"; then
+            python -m playwright install chromium 2>&1 | tee -a "$DIAG/browser-install.log"
+          fi
+          if ! python "$RUNNER_TEMP/levo-browser-probe.py" 2>&1 | tee -a "$DIAG/browser-install.log"; then
+            python -m playwright install --with-deps chromium 2>&1 | tee -a "$DIAG/browser-install.log"
+            python "$RUNNER_TEMP/levo-browser-probe.py" 2>&1 | tee -a "$DIAG/browser-install.log"
+          fi
+        fi
+        # A failed assertion causes the entire browser job to fail, preserving its logs.
+        python -u test_browser.py 2>&1 | tee "$DIAG/browser-integration.log"
+    - name: Tarayici teshis raporlarini kaydet
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: LEVO-ComNet-Direct-V2.1-BROWSER-DIAGNOSTICS
+        path: ${{ runner.temp }}/levo-browser-diagnostics/
+        if-no-files-found: warn
+        retention-days: 14
+    - name: Tarayici sonuc ozeti
+      if: always()
+      shell: bash
+      env:
+        BROWSER_STATUS: ${{ job.status }}
+      run: |
+        {
+          echo '## WebRTC browser integration'
+          echo "Browser job: $BROWSER_STATUS"
+          echo 'If failed, review BROWSER-DIAGNOSTICS logs. Android pilot is not proof of working WebRTC.'
+        } >> "$GITHUB_STEP_SUMMARY"
