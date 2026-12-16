@@ -874,11 +874,79 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Android SDK
+      - name: Android SDK kurulum ve dogrulama
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+          # Runner imajindaki SDK'yi kullan; yoksa yazilabilir bir SDK olustur.
+          SDK=""
+          for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk "$HOME/.android/sdk"; do
+            if [[ -n "$candidate" && -d "$candidate" && -w "$candidate" ]]; then
+              SDK="$(cd "$candidate" && pwd -P)"
+              break
+            fi
+          done
+          if [[ -z "$SDK" ]]; then
+            SDK="$RUNNER_TEMP/android-sdk"
+          fi
+          mkdir -p "$SDK"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          echo "Android SDK: $SDK"
+
+          # PATH'te olmasa bile, kurulu sdkmanager'i tam yoluyla ara.
+          SDKMANAGER=""
+          for candidate in "$SDK"/cmdline-tools/latest/bin/sdkmanager "$SDK"/cmdline-tools/*/bin/sdkmanager "$SDK"/tools/bin/sdkmanager; do
+            if [[ -x "$candidate" ]] && "$candidate" --sdk_root="$SDK" --version >/dev/null 2>&1; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          # SDK Manager yoksa GitHub runner'ina bagimli olmadan kur.
+          # Sabit surum 12.0 (11076708): JDK 17 ile calisir.
+          if [[ -z "$SDKMANAGER" ]]; then
+            TMP="$(mktemp -d "$RUNNER_TEMP/comnet-android-sdk.XXXXXX")"
+            trap 'rm -rf "$TMP"' EXIT
+            ARCHIVE="$TMP/cmdline-tools.zip"
+            curl --fail --show-error --silent --location --retry 3 --connect-timeout 30 --max-time 300 \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+              --output "$ARCHIVE"
+            printf '%s  %s\n' '2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258' "$ARCHIVE" | sha256sum --check -
+            unzip -q "$ARCHIVE" -d "$TMP"
+            test -x "$TMP/cmdline-tools/bin/sdkmanager"
+            mkdir -p "$SDK/cmdline-tools"
+            INSTALL="$SDK/cmdline-tools/levo-11076708"
+            # Mevcut bozuk kurulumun uzerine yazmak yerine ayri dizin kullan.
+            if [[ -e "$INSTALL" ]]; then INSTALL="$(mktemp -d "$SDK/cmdline-tools/levo-11076708.XXXXXX")"; fi
+            mkdir -p "$INSTALL"
+            cp -a "$TMP/cmdline-tools/." "$INSTALL/"
+            SDKMANAGER="$INSTALL/bin/sdkmanager"
+          fi
+
+          echo "SDK Manager: $SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK" --version
+
+          # SDK lisanslari ve paketler. yes programinin SIGPIPE cikisi hata sayilmaz;
+          # sdkmanager'in kendi hatalari ise islemi durdurur.
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK" --install \
+            'platform-tools' 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0'
+
+          test -s "$SDK/platforms/android-35/android.jar"
+          test -x "$SDK/build-tools/34.0.0/aapt2"
+          test -x "$SDK/build-tools/35.0.0/zipalign"
+          test -x "$SDK/build-tools/35.0.0/apksigner"
+          "$SDK/build-tools/35.0.0/apksigner" version
+
+          # Sonraki GitHub Actions adimlari ayni SDK konumunu kullanir.
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >> "$GITHUB_ENV"
+          printf '%s\n%s\n%s\n' "$(dirname "$SDKMANAGER")" "$SDK/platform-tools" "$SDK/build-tools/35.0.0" >> "$GITHUB_PATH"
+          printf 'sdk.dir=%s\n' "$SDK" > "$RUNNER_TEMP/levo-comnet/local.properties"
+          echo "Android SDK 35 ve imzalama araclari hazir."
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
