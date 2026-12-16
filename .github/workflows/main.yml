@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Kaynak kodlarini olustur
         shell: bash
@@ -51,6 +51,10 @@ jobs:
           GitHub'dan önce burada Android SDK/Gradle ortamı mevcut olmadığından gerçek APK derleme ve Android cihaz testi yapılmadı.
           CI, sunucu testlerinden ve Android lint/derlemesinden geçtikten sonra APK'yı imzalar, zipalign ve apksigner doğrulaması yapar.
           V1.0.1 düzeltmesi: Android API 26 ile uyumsuz tema öğesi kaldırıldı; minSdk 26 korunur.
+          V1.0.2 düzeltmesi: Maven Central erişim kontrolü; iki resmî uç nokta ve Google Cloud
+          Maven Central aynasıyla en fazla üç bağımlılık çözümleme denemesi. Sürüm zorlaması,
+          doğrulanmamış depolar, HTTP veya TLS denetimini kapatma kullanılmaz.
+          Derleme ve lint hataları gizlenmez; başarılı doğrulamadan sonra APK imzalanır.
           Başarısız çalışmada Artifacts altındaki LEVO-ComNet-V1-LINT ve LEVO-ComNet-V1-DIAGNOSTICS
           çıktılarını inceleyin (ilgili aşamalar çalıştıysa). Lint hataları derlemeyi durdurmaya devam eder.
           
@@ -135,8 +139,8 @@ jobs:
                   applicationId 'tr.levo.comnet'
                   minSdk 26
                   targetSdk 35
-                  versionCode 2
-                  versionName '1.0.1-pilot'
+                  versionCode 3
+                  versionName '1.0.2-pilot'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -848,8 +852,33 @@ jobs:
           LEVO_FILE_747
           mkdir -p .
           cat > settings.gradle <<'LEVO_FILE_823'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          pluginManagement {
+              repositories {
+                  google {
+                      content { excludeGroup('org.jetbrains.kotlin') }
+                  }
+                  // Central endpoint selected independently for each bounded CI attempt.
+                  maven {
+                      name = 'ComNetCentral'
+                      url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
+                  }
+                  gradlePluginPortal {
+                      content { excludeGroup('org.jetbrains.kotlin') }
+                  }
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google {
+                      content { excludeGroup('org.jetbrains.kotlin') }
+                  }
+                  maven {
+                      name = 'ComNetCentral'
+                      url = uri(System.getenv('COMNET_CENTRAL_URL') ?: 'https://repo.maven.apache.org/maven2/')
+                  }
+              }
+          }
           rootProject.name = 'LevoComnet'
           include ':app'
           LEVO_FILE_823
@@ -961,7 +990,57 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/levo-comnet"
           mkdir -p "$RUNNER_TEMP/levo-diagnostics"
-          gradle --no-daemon --console=plain --stacktrace lintRelease assembleRelease 2>&1 | tee "$RUNNER_TEMP/levo-diagnostics/android-build.log"
+          DIAG="$RUNNER_TEMP/levo-diagnostics"
+          # All addresses are official Maven Central endpoints or the documented Google Cloud mirror.
+          # Probe the exact POM and JAR from the reported error without installing them manually.
+          endpoints=(
+            "https://repo.maven.apache.org/maven2/"
+            "https://repo1.maven.org/maven2/"
+            "https://maven-central.storage-download.googleapis.com/maven2/"
+          )
+          artifact="org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.20/kotlin-stdlib-jdk8-1.9.20"
+          reachable=()
+          unreachable=()
+          : > "$DIAG/repository-check.log"
+          for base in "${endpoints[@]}"; do
+            ok=true
+            for ext in pom jar; do
+              if http="$(curl --fail --silent --show-error --location                 --proto '=https' --proto-redir '=https'                 --connect-timeout 8 --max-time 20                 --output /dev/null --write-out '%{http_code}'                 "${base}${artifact}.${ext}" 2>>"$DIAG/repository-check.log")"; then
+                printf 'OK %s %s HTTP %s\n' "$base" "$ext" "$http" | tee -a "$DIAG/repository-check.log"
+              else
+                rc=$?
+                printf 'FAIL %s %s HTTP %s curl_exit=%s\n' "$base" "$ext" "${http:-unknown}" "$rc" | tee -a "$DIAG/repository-check.log"
+                ok=false
+              fi
+            done
+            if $ok; then reachable+=("$base"); else unreachable+=("$base"); fi
+          done
+          # A curl failure is diagnostic only: Gradle can still use its own network/cache path.
+          ordered=("${reachable[@]}" "${unreachable[@]}")
+          attempt=0
+          total="${#ordered[@]}"
+          for base in "${ordered[@]}"; do
+            attempt=$((attempt+1))
+            export COMNET_CENTRAL_URL="$base"
+            log="$DIAG/android-build-attempt-${attempt}.log"
+            printf 'Gradle attempt %s/%s: %s\n' "$attempt" "$total" "$base" | tee -a "$DIAG/repository-check.log"
+            if gradle --no-daemon --console=plain --stacktrace --refresh-dependencies lintRelease assembleRelease 2>&1 | tee "$log"; then
+              cp "$log" "$DIAG/android-build.log"
+              test -s app/build/outputs/apk/release/app-release-unsigned.apk
+              exit 0
+            else
+              rc=$?
+            fi
+            cp "$log" "$DIAG/android-build.log"
+            # Only dependency/network errors may trigger another repository attempt.
+            # Real lint, compilation, or packaging issues stop immediately.
+            if (( attempt >= total )) || ! grep -Eiq               'Could not resolve|Could not find [[:alnum:]_.-]+:[[:alnum:]_.-]+:|Could not download|Could not (GET|HEAD|get resource)|Read timed out|Connection (timed out|reset)|UnknownHostException|Temporary failure in name resolution|PKIX path building failed' "$log"; then
+              exit "$rc"
+            fi
+            echo "::warning::Bagimlilik indirme hatasi; alternatif resmi Maven deposuyla tekrar denenecek."
+            sleep "$((attempt*5))"
+          done
+          exit 1
       - name: APK imzala ve dogrula
         shell: bash
         env:
